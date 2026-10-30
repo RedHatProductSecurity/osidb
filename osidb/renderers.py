@@ -26,6 +26,8 @@ def calc_env():
 
 class OsidbRenderer(JSONRenderer):
     def render(self, data, accepted_media_type=None, renderer_context=None):
+        if renderer_context["response"].status_code == 204:
+            return b""
         # this custom renderer will inject a couple of meta fields to every
         # response that is sent back for API requests
         # TODO: remove this when we remove jira_stage_forwarder
