@@ -445,6 +445,125 @@ class TestEndpointsTrackers:
         assert tracker.affects.count() == 1
 
     @pytest.mark.enable_signals
+    def test_tracker_update_affect_components(self, auth_client, test_api_v2_uri):
+        """An affect that shares a tracker's component is accepted while
+        one that differs is rejected.
+
+        The component compared against is the tracker's own ``ps_component``
+        column, which a tracker filed through the API inherits from the affect
+        it is filed against - the factory mirrors that, so the tracker below
+        ends up on ``linked``'s component.
+        """
+        flaw = FlawFactory()
+        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        linked = AffectFactory(
+            flaw=flaw,
+            ps_update_stream=stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+        tracker = TrackerFactory(
+            affects=[linked],
+            embargoed=flaw.embargoed,
+            ps_update_stream=stream.name,
+            type=Tracker.TrackerType.BUGZILLA,
+        )
+        assert tracker.ps_component == linked.ps_component
+
+        other_right = AffectFactory(
+            flaw=FlawFactory(embargoed=flaw.embargoed),
+            ps_update_stream=stream.name,
+            ps_component=linked.ps_component,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+
+        url = f"{test_api_v2_uri}/trackers/{tracker.uuid}"
+        data = auth_client().get(url).json()
+        data["affects"] = [str(other_right.uuid)]
+        response = auth_client().put(
+            url,
+            data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+            HTTP_JIRA_API_KEY="SECRET",
+        )
+        assert response.status_code == 200
+
+        other_wrong = AffectFactory(
+            flaw=FlawFactory(embargoed=flaw.embargoed),
+            ps_update_stream=stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+        url = f"{test_api_v2_uri}/trackers/{tracker.uuid}"
+        data = auth_client().get(url).json()
+        data["affects"] = [str(other_wrong.uuid)]
+        response = auth_client().put(
+            url,
+            data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+            HTTP_JIRA_API_KEY="SECRET",
+        )
+        assert response.status_code == 400
+        assert "does not correspond" in str(response.data["affects"])
+        set_user_acls(settings.ALL_GROUPS)
+        other_wrong.refresh_from_db()
+        assert other_wrong.tracker is None
+        assert tracker.affects.count() == 1
+
+    @pytest.mark.enable_signals
+    def test_tracker_with_empty_component(self, auth_client, test_api_v2_uri):
+        """A tracker with no component of its own rejects every new affect.
+
+        A tracker filed through the API inherits the component of the affect
+        it is filed against, so it can never reach this state. A collector can:
+        it takes the component from the tracker's summary or its labels, and
+        when neither yields one the tracker is stored with a blank component
+        and links no affects, since affects are matched on that same
+        component.
+
+        An unlinked tracker is a normal intermediate state rather than a
+        corrupt one - TrackerConvertor creates every collected tracker with
+        no affect at all and lets the sync managers link it afterwards. The
+        save below mirrors that call, so the component is left at its default
+        rather than pinned to a blank.
+        """
+        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        tracker = TrackerFactory.build(
+            embargoed=False,
+            ps_update_stream=stream.name,
+            type=Tracker.TrackerType.BUGZILLA,
+        )
+        tracker.save(raise_validation_error=False)
+        assert tracker.ps_component == ""
+        assert tracker.affects.count() == 0
+
+        affect = AffectFactory(
+            flaw=FlawFactory(embargoed=False),
+            ps_update_stream=stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+        url = f"{test_api_v2_uri}/trackers/{tracker.uuid}"
+        data = auth_client().get(url).json()
+        data["affects"] = [str(affect.uuid)]
+        response = auth_client().put(
+            url,
+            data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+            HTTP_JIRA_API_KEY="SECRET",
+        )
+        assert response.status_code == 400
+        assert "is missing" in str(response.data["affects"])
+        set_user_acls(settings.ALL_GROUPS)
+        affect.refresh_from_db()
+        assert affect.tracker is None
+        assert tracker.affects.count() == 0
+
+    @pytest.mark.enable_signals
     def test_tracker_links_classify_once(
         self, auth_client, test_api_v2_uri, monkeypatch
     ):
@@ -698,11 +817,14 @@ class TestEndpointsTrackers:
             resolution=Affect.AffectResolution.DELEGATED,
             ps_update_stream=ps_update_stream.name,
         )
+        # the tracker inherits affect1's component and only accepts affects
+        # that share it, so affect2 has to be on the same one
         affect2 = AffectFactory(
             flaw=flaw2,
             affectedness=Affect.AffectAffectedness.AFFECTED,
             resolution=Affect.AffectResolution.DELEGATED,
             ps_update_stream=ps_update_stream.name,
+            ps_component=affect1.ps_component,
         )
         tracker = TrackerFactory(
             affects=[affect1],
@@ -831,19 +953,11 @@ class TestEndpointsTrackers:
             ps_component="wanted-component",
             type=Tracker.BTS2TYPE[ps_module.bts_name],
         )
-        # the factory does not set a component, so this one is also a
-        # regression check that a blank component is simply not matched
         TrackerFactory(
             affects=[affect],
             embargoed=affect.flaw.embargoed,
             ps_update_stream=ps_update_stream.name,
             ps_component="other-component",
-            type=Tracker.BTS2TYPE[ps_module.bts_name],
-        )
-        TrackerFactory(
-            affects=[affect],
-            embargoed=affect.flaw.embargoed,
-            ps_update_stream=ps_update_stream.name,
             type=Tracker.BTS2TYPE[ps_module.bts_name],
         )
 

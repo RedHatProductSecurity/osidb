@@ -835,6 +835,33 @@ class TrackerSerializer(
         added_affects = new_affects - old_affects
         self._check_existing_trackers(new_affects, tracker)
 
+        # if the tracker doesn't have any ps_components, reject attempts
+        # to add new affects
+        tracker_ps_component = (
+            Tracker.objects.filter(uuid=tracker.uuid)
+            .values_list("ps_component", flat=True)
+            .first()
+        )
+
+        if not tracker_ps_component and added_affects:
+            raise serializers.ValidationError(
+                {
+                    "affects": f"PS component for Tracker ID {tracker.external_system_id}"
+                    " is missing, and therefore it is not "
+                    "valid to add any new affects to it"
+                }
+            )
+
+        for affect in added_affects:
+            affect_ps_component = affect.ps_component
+            if affect_ps_component != tracker_ps_component:
+                raise serializers.ValidationError(
+                    {
+                        "affects": f"Tracker PS component {tracker_ps_component} does not correspond "
+                        f"to the related affect's PS component {affect_ps_component}"
+                    }
+                )
+
         # Remove tracker from affects that are no longer associated
         for affect in removed_affects:
             affect.tracker = None
@@ -844,6 +871,7 @@ class TrackerSerializer(
         # Add tracker to newly associated affects
         for affect in added_affects:
             affect.tracker = tracker
+
             with affect.defer_flaw_save():
                 affect.save()
 
