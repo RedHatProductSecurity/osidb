@@ -1,3 +1,5 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 from osidb.helpers import get_env
 
 TASKMAN_API_VERSION = "v1"
@@ -24,7 +26,18 @@ SYNC_REQUIRED_FIELDS = [
     "cve_id",
     "impact",
     "owner",
+    "bu_label_owners",
 ]
 TRANSITION_REQUIRED_FIELDS = [
     "workflow_state",
 ]
+
+
+class TaskmanSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="JIRA_TASKMAN_")
+
+    # Jira field ID of the Contributors field of the task management project
+    contributors_field_id: str = ""
+
+
+taskman_settings = TaskmanSettings()
