@@ -4,8 +4,9 @@ Task Manager API endpoints
 
 import json
 import logging
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from django.contrib.auth.models import User
 from django.db import models
 from django.utils import timezone
 from jira import Issue
@@ -14,8 +15,9 @@ from jira.exceptions import JIRAError
 from apps.trackers.jira.constants import JIRA_EMBARGO_SECURITY_LEVEL_NAME
 from apps.trackers.jira.query import JiraPriority
 from collectors.jiraffe.core import JiraQuerier
+from osidb.exceptions import JiraConnectionException, JiraUserMappingException
 from osidb.helpers import safe_get_response_content
-from osidb.models import Flaw, Impact, Profile
+from osidb.models import BULabel, Flaw, Impact, Profile
 
 from .constants import (
     JIRA_STORY_ISSUE_TYPE_ID,
@@ -23,6 +25,7 @@ from .constants import (
     JIRA_TASKMAN_PROJECT_ID,
     JIRA_TASKMAN_PROJECT_KEY,
     JIRA_TASKMAN_URL,
+    taskman_settings,
 )
 from .exceptions import JiraTaskErrorException, TaskWritePermissionsException
 
@@ -188,6 +191,34 @@ class JiraTaskmanQuerier(JiraQuerier):
                 f"Jira response {safe_get_response_content(e.response)}"
             )
 
+    def _get_bu_contributor_ids(self, flaw: Flaw) -> List[str]:
+        """
+        Jira account IDs of the owners of the BU labels of the given flaw
+        """
+        owners = {
+            label.contributor.strip().removesuffix("@redhat.com")
+            for label in BULabel.objects.filter(flaw=flaw)
+        }
+        account_ids = []
+        max_length = User._meta.get_field("username").max_length
+        for owner in sorted(owners - {""}):
+            if max_length is not None and len(owner) > max_length:
+                logger.warning(
+                    f"Skipping BU label owner of flaw {flaw.uuid}: too long for a username"
+                )
+                continue
+            try:
+                account_ids.append(Profile.kerberos_to_cloud_id(owner))
+            except JiraConnectionException:
+                # A subclass of JiraUserMappingException, re-raised so that a jira outage
+                # is not mistaken for an unknown user and the sync can be retried.
+                raise
+            except JiraUserMappingException:
+                logger.warning(
+                    f"Cannot map BU label owner {owner} of flaw {flaw.uuid} to a Jira user"
+                )
+        return account_ids
+
     def _generate_task_data(self, flaw: Flaw):
         labels = [f"flawuuid:{str(flaw.uuid)}", f"impact:{flaw.impact}"]
         if flaw.major_incident_state in [
@@ -207,7 +238,7 @@ class JiraTaskmanQuerier(JiraQuerier):
             # Trim the maximum summary length by 3 to account for the triple dots
             summary = f"{summary[: JIRA_SUMMARY_MAX_LENGTH - 3]}..."
 
-        data = {
+        data: Dict[str, Any] = {
             "fields": {
                 "issuetype": {},
                 "project": {},
@@ -227,6 +258,12 @@ class JiraTaskmanQuerier(JiraQuerier):
                 else None,
             }
         }
+
+        if taskman_settings.contributors_field_id:
+            data["fields"][taskman_settings.contributors_field_id] = [
+                {"accountId": account_id}
+                for account_id in self._get_bu_contributor_ids(flaw)
+            ]
 
         return data
 
