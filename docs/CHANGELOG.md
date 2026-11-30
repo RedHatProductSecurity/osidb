@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 ### Added
 - Add team field to affects based on ps_product (OSIDB-5930)
+
+### Changed
+- ACE moves Chromium CVEs to manual triage (OSIDB-5873)
+
 ## [5.23.4] - 2026-11-25
 ### Changed
 - Source BU labels directly from PS product team values (OSIDB-5922)
