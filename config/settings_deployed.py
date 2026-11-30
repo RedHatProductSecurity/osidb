@@ -71,6 +71,12 @@ EMBARGO_READ_GROUP = EMBARGO_READ_GROUPS[0]
 EMBARGO_WRITE_GROUP = EMBARGO_WRITE_GROUPS[0]
 
 # --- Database ---
+# Close DB sessions idle longer than this (milliseconds). 0 = disabled.
+# Must be greater than CONN_MAX_AGE (120 s = 120000 ms), otherwise Django
+# may reuse a connection that the server has already closed.
+DB_IDLE_SESSION_TIMEOUT = get_env(
+    "OSIDB_DB_IDLE_SESSION_TIMEOUT", default="3600000", is_int=True
+)
 
 DATABASES = {
     "default": {
@@ -88,7 +94,7 @@ DATABASES = {
             # this is a hack due to our inability to set a custom parameter either at
             # the database or role level in managed databases such as AWS RDS
             # Set search_path to osidb_admin schema to ensure migrations and app use same schema
-            "options": "-c osidb.acl=00000000-0000-0000-0000-000000000000 -c search_path=osidb_admin,public",
+            "options": f"-c osidb.acl=00000000-0000-0000-0000-000000000000 -c search_path=osidb_admin,public -c idle_session_timeout={DB_IDLE_SESSION_TIMEOUT}",
         },
         "CONN_MAX_AGE": 120,
     },
@@ -106,7 +112,7 @@ DATABASES = {
             # this is a hack due to our inability to set a custom parameter either at
             # the database or role level in managed databases such as AWS RDS
             # Set search_path to osidb_admin schema to ensure migrations and app use same schema
-            "options": "-c osidb.acl=00000000-0000-0000-0000-000000000000 -c search_path=osidb_admin,public",
+            "options": f"-c osidb.acl=00000000-0000-0000-0000-000000000000 -c search_path=osidb_admin,public -c idle_session_timeout={DB_IDLE_SESSION_TIMEOUT}",
         },
         "CONN_MAX_AGE": 120,
     },
