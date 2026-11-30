@@ -95,7 +95,7 @@ def _instrument_all():
 
 def safe_instrument(instrumentor):
     # Shared by instrument_django(), _instrument_all() and Celery's
-    # on_worker_process_init hook: register an instrumentor once, and never
+    # worker-init hooks: register an instrumentor once, and never
     # let a broken/incompatible one take the process down.
     name = type(instrumentor).__name__
     try:

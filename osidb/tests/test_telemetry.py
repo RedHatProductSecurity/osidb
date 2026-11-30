@@ -37,6 +37,79 @@ class TestInstrumentDjango:
         assert any("opentelemetry" in mw for mw in settings.MIDDLEWARE)
 
 
+class TestCeleryWorkerTelemetry:
+    @pytest.mark.parametrize(
+        ("pool", "should_initialize"),
+        [("gevent", True), ("prefork", False)],
+    )
+    def test_worker_init_only_initializes_gevent(
+        self, monkeypatch, pool, should_initialize
+    ):
+        from grpc.experimental import gevent
+
+        from config import celery as celery_config
+
+        monkeypatch.setenv("OSIDB_OTEL_ENABLED", "true")
+        monkeypatch.setattr(gevent, "init_gevent", lambda: None)
+        calls = []
+        monkeypatch.setattr(
+            celery_config, "_configure_worker_telemetry", lambda: calls.append(True)
+        )
+        worker = type("Worker", (), {"pool_cls": pool})()
+        celery_config.on_worker_init(sender=worker)
+        assert bool(calls) is should_initialize
+
+    def test_gevent_initializes_grpc_before_exporter(self, monkeypatch):
+        from grpc.experimental import gevent
+
+        from config import celery as celery_config
+
+        monkeypatch.setenv("OSIDB_OTEL_ENABLED", "true")
+        calls = []
+        monkeypatch.setattr(gevent, "init_gevent", lambda: calls.append("grpc"))
+        monkeypatch.setattr(
+            celery_config,
+            "_configure_worker_telemetry",
+            lambda: calls.append("telemetry"),
+        )
+        worker = type("Worker", (), {"pool_cls": "gevent"})()
+        celery_config.on_worker_init(sender=worker)
+        assert calls == ["grpc", "telemetry"]
+
+    def test_worker_process_init_configures_telemetry(self, monkeypatch):
+        from config import celery as celery_config
+
+        calls = []
+        monkeypatch.setattr(
+            celery_config, "_configure_worker_telemetry", lambda: calls.append(True)
+        )
+        celery_config.on_worker_process_init()
+        assert calls == [True]
+
+    def test_disabled_worker_is_noop(self, monkeypatch):
+        from config import celery as celery_config
+
+        monkeypatch.setenv("OSIDB_OTEL_ENABLED", "false")
+        monkeypatch.setattr(
+            celery_config,
+            "configure_telemetry",
+            lambda: pytest.fail("configured while disabled"),
+        )
+        celery_config.on_worker_process_init()
+
+    def test_disabled_gevent_does_not_patch_grpc(self, monkeypatch):
+        from grpc.experimental import gevent
+
+        from config import celery as celery_config
+
+        monkeypatch.setenv("OSIDB_OTEL_ENABLED", "false")
+        monkeypatch.setattr(
+            gevent, "init_gevent", lambda: pytest.fail("patched gRPC while disabled")
+        )
+        worker = type("Worker", (), {"pool_cls": "gevent"})()
+        celery_config.on_worker_init(sender=worker)
+
+
 class TestPostForkTelemetryFailure:
     def test_post_fork_survives_configure_telemetry_failure(self, monkeypatch):
         import gunicorn_config

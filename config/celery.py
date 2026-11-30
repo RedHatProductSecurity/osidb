@@ -27,14 +27,33 @@ app.conf.task_queues = [
 app.conf.task_default_queue = "high"
 
 
+@signals.worker_init.connect
+def on_worker_init(sender=None, **kwargs):
+    # gevent has no child processes and never sends worker_process_init.
+    from celery.concurrency import get_implementation
+
+    if get_implementation(sender.pool_cls).__module__ == "celery.concurrency.gevent":
+        if not OtelSettings().enabled:
+            return
+        try:
+            # Celery monkey-patches the stdlib before worker_init; gRPC must
+            # be gevent-aware before configure_telemetry creates its channel.
+            from grpc.experimental.gevent import init_gevent
+
+            init_gevent()
+        except Exception:
+            logger.exception("Failed to initialize gRPC for gevent")
+            return
+        _configure_worker_telemetry()
+
+
 @signals.worker_process_init.connect
 def on_worker_process_init(**kwargs):
-    # CeleryInstrumentor is wired here rather than in _instrument_all()
-    # because that helper also runs from gunicorn's post_fork, i.e. in web
-    # workers. Folding it in there would make every web worker connect
-    # Celery's task signals too (harmless, but broadens instrumentation to
-    # processes that only publish tasks, not run them). Keep it scoped to
-    # actual Celery workers here instead.
+    # Prefork workers must initialize the exporter in each child, not the parent.
+    _configure_worker_telemetry()
+
+
+def _configure_worker_telemetry():
     try:
         if not OtelSettings().enabled:
             return
