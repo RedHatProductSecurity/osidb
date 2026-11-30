@@ -1060,6 +1060,78 @@ class TestTrackerQueryBuilderDescription:
         assert "manifest" not in tqb.description.lower()
 
 
+class TestTrackerQueryBuilderOsimTaskKeys:
+    """
+    test the collection of OSIM task keys to be issue linked with the tracker
+    """
+
+    def build_querybuilder(self, *task_keys):
+        """
+        helper creating a TrackerQueryBuilder for use in tests. A singular TrackerFactory
+        is assigned to it, and that Tracker has a list of Affects where each Affect is
+        associated with one OSIM task key.
+        """
+        ps_module = PsModuleFactory(bts_name="jboss")
+        ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
+        affects = []
+        for task_key in task_keys:
+            flaw = FlawFactory(embargoed=False, task_key=task_key)
+            affects.append(
+                AffectFactory(
+                    flaw=flaw,
+                    affectedness=Affect.AffectAffectedness.AFFECTED,
+                    resolution=Affect.AffectResolution.DELEGATED,
+                    ps_update_stream=ps_update_stream.name,
+                    ps_component="kernel",
+                )
+            )
+
+        tqb = TrackerQueryBuilder()
+        tqb.instance = TrackerFactory(
+            affects=affects,
+            embargoed=False,
+            ps_update_stream=ps_update_stream.name,
+            type=Tracker.TrackerType.JIRA,
+        )
+        return tqb
+
+    def test_single_flaw(self):
+        """
+        test that the task key of the only flaw is collected
+        """
+        assert self.build_querybuilder("OSIM-62926").osim_task_keys == ["OSIM-62926"]
+
+    def test_multiple_flaws(self):
+        """
+        test that the task keys of all the flaws are collected and sorted
+        """
+        tqb = self.build_querybuilder("OSIM-62927", "OSIM-62926")
+
+        assert tqb.osim_task_keys == ["OSIM-62926", "OSIM-62927"]
+
+    def test_empty_task_key(self):
+        """
+        test that a flaw with no task key is skipped
+        """
+        tqb = self.build_querybuilder("OSIM-62926", "")
+
+        assert tqb.osim_task_keys == ["OSIM-62926"]
+
+    def test_duplicate_task_keys(self):
+        """
+        test that flaws sharing a task key result in a single key
+        """
+        tqb = self.build_querybuilder("OSIM-62926", "OSIM-62926")
+
+        assert tqb.osim_task_keys == ["OSIM-62926"]
+
+    def test_no_task_keys(self):
+        """
+        test that flaws without OSIM tasks result in no keys
+        """
+        assert self.build_querybuilder("", "").osim_task_keys == []
+
+
 class TestTrackerQueryBuilderSLO:
     """
     TrackerQueryBuilder deadline/duedate and related stuff test cases

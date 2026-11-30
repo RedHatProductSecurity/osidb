@@ -96,6 +96,12 @@ class TrackerJiraSaver(JiraQuerier):
 
         for url, title in querybuilder.osim_flaw_links:
             self.add_link(issue_key=issue.key, url=url, title=title)
+
+        for task_key in querybuilder.osim_task_keys:
+            self.create_issue_link(
+                inward_issue=task_key,
+                outward_issue=issue.key,
+            )
         return tracker
 
     def update(self, tracker):

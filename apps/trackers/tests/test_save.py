@@ -520,3 +520,85 @@ class TestTrackerJiraSaverCreate:
         assert add_link.call_args_list == [
             call(issue_key="OSIDB-1", url=url, title=title) for url, title in links
         ]
+
+    @pytest.mark.parametrize(
+        "task_keys",
+        [
+            [],
+            ["OSIM-62926"],
+            ["OSIM-62926", "OSIM-62927"],
+        ],
+    )
+    def test_create_adds_osim_task_issue_links(self, task_keys):
+        """
+        test that one issue link to the OSIM task is created per task key
+        """
+        ps_module = PsModuleFactory(bts_name="jboss")
+        ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
+        affect = AffectFactory(
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            ps_update_stream=ps_update_stream.name,
+            ps_component="component",
+        )
+        tracker = TrackerFactory(
+            affects=[affect],
+            embargoed=affect.flaw.embargoed,
+            ps_update_stream=ps_update_stream.name,
+            type=Tracker.TrackerType.JIRA,
+        )
+        builder = MagicMock()
+        builder.query = {"fields": {}}
+        builder.query_comment = None
+        builder.osim_flaw_links = []
+        builder.osim_task_keys = task_keys
+        saver = TrackerJiraSaver(tracker, "token", "email", "Vulnerability")
+        with (
+            patch.object(
+                TrackerJiraSaver, "get_builder", return_value=lambda t: builder
+            ),
+            patch.object(
+                TrackerJiraSaver, "jira_conn", new_callable=PropertyMock
+            ) as conn,
+            patch.object(TrackerJiraSaver, "add_link"),
+            patch.object(TrackerJiraSaver, "create_issue_link") as create_issue_link,
+        ):
+            conn.return_value.create_issue.return_value = MagicMock(key="OSIDB-1")
+            saver.create(tracker)
+        assert create_issue_link.call_args_list == [
+            call(inward_issue=task_key, outward_issue="OSIDB-1")
+            for task_key in task_keys
+        ]
+
+    def test_update_adds_no_issue_links(self):
+        """
+        test that updating an existing tracker creates no issue links
+        """
+        ps_module = PsModuleFactory(bts_name="jboss")
+        ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
+        affect = AffectFactory(
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            ps_update_stream=ps_update_stream.name,
+            ps_component="component",
+        )
+        tracker = TrackerFactory(
+            affects=[affect],
+            embargoed=affect.flaw.embargoed,
+            ps_update_stream=ps_update_stream.name,
+            type=Tracker.TrackerType.JIRA,
+            external_system_id="OSIDB-1",
+        )
+        builder = MagicMock()
+        builder.query = {"key": "OSIDB-1", "fields": {}}
+        builder.osim_task_keys = ["OSIM-62926"]
+        saver = TrackerJiraSaver(tracker, "token", "email", "Vulnerability")
+        with (
+            patch.object(
+                TrackerJiraSaver, "get_builder", return_value=lambda t: builder
+            ),
+            patch.object(TrackerJiraSaver, "jira_conn", new_callable=PropertyMock),
+            patch.object(TrackerJiraSaver, "create_issue_link") as create_issue_link,
+        ):
+            saver.save()
+        create_issue_link.assert_not_called()
