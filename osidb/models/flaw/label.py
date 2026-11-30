@@ -24,12 +24,16 @@ from osidb.mixins import (
     ValidateMixin,
     validator,
 )
+from osidb.watermark_triggers import track_flaw_changes
 
 
 class FlawLabelManager(PolymorphicManager, TrackingMixinManager):
     """Manager combining ACL annotations with polymorphic queries."""
 
 
+@track_flaw_changes(
+    exclude=("acl_read", "acl_write", "embargoed", "created_dt", "updated_dt"),
+)
 @pghistory.track(
     pghistory.InsertEvent(),
     pghistory.UpdateEvent(),
@@ -99,6 +103,7 @@ class FlawLabel(PolymorphicModel, ACLMixin, TrackingMixin, ValidateMixin):
         super().validate()
 
 
+@track_flaw_changes()
 class AliasLabel(FlawLabel):
     """
     Free-form alias labels.
@@ -125,6 +130,7 @@ class AliasLabel(FlawLabel):
         verbose_name_plural = "Alias Labels"
 
 
+@track_flaw_changes()
 class BULabel(FlawLabel):
     """
     Business unit labels with state tracking.
@@ -239,6 +245,7 @@ class BULabel(FlawLabel):
                 )
 
 
+@track_flaw_changes()
 class CollaboratorLabel(FlawLabel):
     """
     Context-based labels with full state management.
@@ -285,6 +292,7 @@ class CollaboratorLabel(FlawLabel):
             )
 
 
+@track_flaw_changes()
 class ProductFamilyLabel(FlawLabel):
     """
     Auto-created labels based on product definitions.
@@ -378,6 +386,7 @@ class ProductFamilyLabel(FlawLabel):
                 )
 
 
+@track_flaw_changes()
 class WorkflowLabel(FlawLabel):
     """
     Workflow classification markers.

@@ -6,9 +6,9 @@ import pytest
 from django.utils import timezone as django_timezone
 from freezegun import freeze_time
 
-from osidb.helpers import get_env
+from osidb.helpers import bypass_rls, get_env
 from osidb.integrations import IntegrationRepository, IntegrationSettings
-from osidb.models import Affect, FlawSource, Tracker
+from osidb.models import Affect, Flaw, FlawChangeEvent, FlawSource, Tracker
 from osidb.tests.factories import (
     AffectFactory,
     FlawFactory,
@@ -16,6 +16,42 @@ from osidb.tests.factories import (
     PsUpdateStreamFactory,
     TrackerFactory,
 )
+
+
+@pytest.fixture
+def reset_events():
+    """Factory replacing only explicitly supplied test-owned Flaws' events.
+
+    Source Flaw timestamps are deliberately left untouched.
+    """
+
+    def reset(flaws, timestamp):
+        ids = [getattr(flaw, "pk", flaw) for flaw in flaws]
+        # Mirror the writers, which copy the Flaw's current CVE ID into every
+        # event, so ID/timestamp projections never join the Flaw table.
+        cve_ids = {flaw.pk: flaw.cve_id for flaw in flaws if hasattr(flaw, "cve_id")}
+        missing = [pk for pk in ids if pk not in cve_ids]
+        if missing:
+
+            @bypass_rls
+            def fetch_cve_ids():
+                # Flaws may be hidden from the caller's current ACLs.
+                return dict(
+                    Flaw.objects.filter(pk__in=missing).values_list("pk", "cve_id")
+                )
+
+            cve_ids.update(fetch_cve_ids())
+        FlawChangeEvent.objects.filter(flaw_id__in=ids).delete()
+        FlawChangeEvent.objects.bulk_create(
+            [
+                FlawChangeEvent(
+                    flaw_id=pk, cve_id=cve_ids.get(pk), updated_dt=timestamp
+                )
+                for pk in ids
+            ]
+        )
+
+    return reset
 
 
 @pytest.fixture(autouse=True)
