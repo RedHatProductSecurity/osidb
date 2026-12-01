@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - ACE moves Chromium CVEs to manual triage (OSIDB-5873)
 - BU label of an AFFECTED:DELEGATED affect is DONE only once a tracker is filed (OSIDB-5943)
+- Set a sane default for idle_session_timeout on the database (OSIDB-4650)
 
 ### Fixed
 - Remove an N+1 query over alerts when serializing the children of a flaw
