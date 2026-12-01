@@ -1153,6 +1153,18 @@ class Affect(
         )
 
     @property
+    def awaits_tracker(self) -> bool:
+        """
+        check and return whether the affect is AFFECTED:DELEGATED
+        but its tracker has not been filed yet
+        """
+        return (
+            self.affectedness == Affect.AffectAffectedness.AFFECTED
+            and self.resolution == Affect.AffectResolution.DELEGATED
+            and self.tracker_id is None
+        )
+
+    @property
     def is_resolved(self) -> bool:
         """
         check and return whether the affect is considered resolved

@@ -2,13 +2,15 @@
 Tracker model related tests
 """
 
+from unittest.mock import patch
+
 import pytest
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from freezegun import freeze_time
 
 from apps.taskman.service import TaskResolution
-from osidb.models import Affect, Tracker
+from osidb.models import Affect, BULabel, Tracker
 from osidb.tests.factories import (
     AffectFactory,
     FlawFactory,
@@ -657,3 +659,38 @@ class TestTrackerRelinkAffects:
         unlinked.refresh_from_db()
         assert on_relevant.tracker == relevant
         assert unlinked.tracker == duplicate
+
+    def test_relink_syncs_bu_label(self):
+        """
+        linking and unlinking happens through bulk updates without signals
+        so the BU label is resynced explicitly - AFFECTED:DELEGATED affect
+        is DONE only with a tracker linked
+        """
+        ps_module, ps_update_stream = self._stream()
+        affect = self._affect(ps_update_stream)
+        BULabel.sync_for_flaw(affect.flaw)
+        label = BULabel.objects.get(flaw=affect.flaw, name=ps_module.ps_product.team)
+        assert label.state == BULabel.State.NEW
+
+        tracker = self._tracker(ps_module, ps_update_stream, "Done")
+        tracker.relink_affects([affect])
+        label.refresh_from_db()
+        assert label.state == BULabel.State.DONE
+
+        tracker.relink_affects([])
+        label.refresh_from_db()
+        assert label.state == BULabel.State.NEW
+
+    def test_relink_unchanged_skips_bu_label_sync(self):
+        """
+        relinking with no link change does not resync the BU labels
+        as it runs on every tracker download
+        """
+        ps_module, ps_update_stream = self._stream()
+        affect = self._affect(ps_update_stream)
+        tracker = self._tracker(ps_module, ps_update_stream, "Done", affects=[affect])
+
+        with patch.object(BULabel, "sync_for_flaw") as sync_for_flaw:
+            tracker.relink_affects([affect])
+
+        sync_for_flaw.assert_not_called()
