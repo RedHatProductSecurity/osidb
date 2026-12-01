@@ -1205,7 +1205,7 @@ def _sync_hummingbird_affects_from_results(
 
 def _is_ace_eligible(flaw: Flaw) -> bool:
     return (
-        flaw.workflow_name == "DEFAULT"
+        flaw.workflow_name in ("DEFAULT", "REVIEW")
         and flaw.workflow_state not in ("", "NEW", "DONE")
         and not (flaw.assist_meta or {}).get("ace_qualified")
     )
@@ -1798,10 +1798,15 @@ def sync_flaw_affects_from_newcli(
 
     flaw = Flaw.objects.get(uuid=flaw_id)
 
-    if flaw.workflow_name != "DEFAULT" or flaw.workflow_state in ("", "NEW", "DONE"):
+    if flaw.workflow_name not in ("DEFAULT", "REVIEW") or flaw.workflow_state in (
+        "",
+        "NEW",
+        "DONE",
+    ):
         logger.info(
             "Skipping auto-affect creation for flaw %s: "
-            "workflow_name=%r, workflow_state=%r (requires DEFAULT workflow, not NEW or DONE)",
+            "workflow_name=%r, workflow_state=%r "
+            "(requires DEFAULT or REVIEW workflow, not NEW or DONE)",
             flaw_id,
             flaw.workflow_name,
             flaw.workflow_state,

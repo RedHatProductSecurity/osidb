@@ -13,11 +13,11 @@ def _is_eligible(old_workflow, old_state, new_workflow, new_state):
     """
     True when workflow transition may be the first move into an eligible state.
 
-    New workflow must be DEFAULT and not NEW or DONE. Old workflow
-    must be NEW, an empty workflow, or EMBARGOED.
+    New workflow must be DEFAULT or REVIEW and not NEW or DONE. Old workflow
+    must be NEW, an empty workflow, DEFAULT or REVIEW in NEW, or EMBARGOED.
     """
 
-    destination_eligible = new_workflow == "DEFAULT" and new_state not in (
+    destination_eligible = new_workflow in ("DEFAULT", "REVIEW") and new_state not in (
         "",
         "NEW",
         "DONE",
@@ -25,7 +25,11 @@ def _is_eligible(old_workflow, old_state, new_workflow, new_state):
     if old_workflow == "EMBARGOED":
         source_may_be_first = True
     else:
-        source_may_be_first = old_workflow in ("", "DEFAULT") and old_state in (
+        source_may_be_first = old_workflow in (
+            "",
+            "DEFAULT",
+            "REVIEW",
+        ) and old_state in (
             "",
             "NEW",
         )
@@ -109,7 +113,7 @@ def schedule_sync_flaw_affects_on_auto_affects_label(
     task cannot enqueue itself by applying the label again. Deleting the
     label does not enqueue ACE. A re-run is a new label after the old one
     is removed, and only while the flaw is eligible: the task still refuses
-    NEW, DONE, and non-DEFAULT workflows.
+    NEW, DONE, and workflows other than DEFAULT and REVIEW.
 
     Gated by :attr:`osidb.models.affect.AffectSettings.auto_create`
     (``OSIDB_AFFECTS_AUTO_CREATE``, default false).
