@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ACE moves Chromium CVEs to manual triage (OSIDB-5873)
 - BU label of an AFFECTED:DELEGATED affect is DONE only once a tracker is filed (OSIDB-5943)
 
+### Fixed
+- Remove an N+1 query over alerts when serializing the children of a flaw
+  (comments, CVSS scores, references, acknowledgments, package versions and
+  upstream data) on `GET /flaws` (OSIDB-5680)
+
 ## [5.23.4] - 2026-11-25
 ### Changed
 - Source BU labels directly from PS product team values (OSIDB-5922)
