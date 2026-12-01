@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from apps.taskman.constants import JIRA_SUMMARY_MAX_LENGTH
 from apps.taskman.service import JiraTaskmanQuerier
 from apps.trackers.jira.constants import JIRA_EMBARGO_SECURITY_LEVEL_NAME
-from osidb.models import Affect, Flaw, Profile
+from osidb.models import Affect, Flaw, Impact, Profile
 from osidb.tests.factories import AffectFactory, FlawFactory
 
 pytestmark = pytest.mark.unit
@@ -27,7 +27,7 @@ class TestTaskmanService(object):
         # Remove randomness to reuse VCR every possible time
         user, _ = User.objects.get_or_create(username="concosta")
         Profile.objects.filter(user=user).update(atlassian_cloud_id="test=cloud-id")
-        flaw = FlawFactory(embargoed=False, cwe_id="CWE-79")
+        flaw = FlawFactory(embargoed=False, cwe_id="CWE-79", impact=Impact.LOW)
         AffectFactory(
             flaw=flaw,
             affectedness=Affect.AffectAffectedness.NOTAFFECTED,
