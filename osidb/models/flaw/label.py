@@ -168,7 +168,8 @@ class BULabel(FlawLabel):
         """Affects of one team on one flaw in, BU label state out"""
         from osidb.models import Affect
 
-        if any(not affect.is_resolved for affect in affects):
+        # delegated work is done only once the tracker is filed
+        if any(not affect.is_resolved or affect.awaits_tracker for affect in affects):
             return BULabel.State.NEW
 
         # temporary until a DECLINE state exists

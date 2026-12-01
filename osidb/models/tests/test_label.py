@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from freezegun import freeze_time
 
+from osidb.models import PsUpdateStream, Tracker
 from osidb.models.affect import Affect
 from osidb.models.flaw.label import (
     AliasLabel,
@@ -28,6 +29,7 @@ from osidb.tests.factories import (
     FlawFactory,
     PsModuleFactory,
     PsUpdateStreamFactory,
+    TrackerFactory,
 )
 
 pytestmark = pytest.mark.unit
@@ -528,7 +530,7 @@ class TestBULabel:
                         Affect.AffectResolution.DELEGATED,
                     ),
                 ],
-                BULabel.State.DONE,
+                BULabel.State.NEW,
             ),
             (
                 [
@@ -569,7 +571,7 @@ class TestBULabel:
         ],
         ids=[
             "unresolved_new",
-            "delegated",
+            "delegated_without_tracker",
             "all_not_affected",
             "resolved_with_affected",
             "resolved_without_affected",
@@ -604,6 +606,23 @@ class TestBULabel:
             affectedness=affectedness,
             resolution=resolution,
         )
+
+    @staticmethod
+    def _make_tracker(
+        stream: PsUpdateStream, affects: list[Affect] | None = None
+    ) -> Tracker:
+        """Tracker of the stream, linked to the given affects"""
+        attrs = {
+            "embargoed": False,
+            "ps_update_stream": stream.name,
+            "type": Tracker.BTS2TYPE[stream.ps_module.bts_name],
+        }
+        if affects:
+            return TrackerFactory(affects=affects, **attrs)
+        # the factory validation rejects a tracker without affects
+        tracker = TrackerFactory.build(**attrs)
+        tracker.save(raise_validation_error=False, auto_timestamps=False)
+        return tracker
 
     def test_sync_for_flaw_creates_label(self):
         """Test that a BU label is created for the team of an affect"""
@@ -690,6 +709,35 @@ class TestBULabel:
         assert BULabel.objects.get(flaw=flaw, name="team-a").state == BULabel.State.NEW
         assert BULabel.objects.get(flaw=flaw, name="team-b").state == BULabel.State.SKIP
 
+    def test_sync_for_flaw_delegated_waits_for_tracker(self):
+        """Test that AFFECTED:DELEGATED affects are DONE only once all have a tracker"""
+        flaw = FlawFactory(embargoed=False)
+        stream = self._make_stream("team-a")
+        affect1, affect2 = (
+            self._make_affect(
+                flaw,
+                stream,
+                component=component,
+                affectedness=Affect.AffectAffectedness.AFFECTED,
+                resolution=Affect.AffectResolution.DELEGATED,
+            )
+            for component in ("comp-1", "comp-2")
+        )
+        BULabel.sync_for_flaw(flaw)
+        label = BULabel.objects.get(flaw=flaw, name="team-a")
+        assert label.state == BULabel.State.NEW
+
+        # one tracker missing keeps the whole team NEW
+        self._make_tracker(stream, affects=[affect1])
+        BULabel.sync_for_flaw(flaw)
+        label.refresh_from_db()
+        assert label.state == BULabel.State.NEW
+
+        self._make_tracker(stream, affects=[affect2])
+        BULabel.sync_for_flaw(flaw)
+        label.refresh_from_db()
+        assert label.state == BULabel.State.DONE
+
     def test_sync_for_flaw_name_taken_by_other_label_type(self):
         """Test that a name used by another label type does not break the sync"""
         flaw = FlawFactory(embargoed=False)
@@ -716,6 +764,30 @@ class TestBULabel:
         affect.save()
         label = BULabel.objects.get(flaw=flaw, name="team-a")
         assert label.state == BULabel.State.DONE
+
+    @pytest.mark.enable_signals
+    def test_affect_tracker_link_syncs_bu_label(self):
+        """Test that linking and unlinking a tracker moves the BU label"""
+        flaw = FlawFactory(embargoed=False)
+        stream = self._make_stream("team-a")
+        affect = self._make_affect(
+            flaw,
+            stream,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+        label = BULabel.objects.get(flaw=flaw, name="team-a")
+        assert label.state == BULabel.State.NEW
+
+        affect.tracker = self._make_tracker(stream)
+        affect.save()
+        label.refresh_from_db()
+        assert label.state == BULabel.State.DONE
+
+        affect.tracker = None
+        affect.save()
+        label.refresh_from_db()
+        assert label.state == BULabel.State.NEW
 
     @pytest.mark.enable_signals
     def test_affect_deletion_syncs_bu_label(self):

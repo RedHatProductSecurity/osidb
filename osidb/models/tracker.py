@@ -557,9 +557,21 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
             # or none/both are - the newly synced tracker wins
             to_link.add(affect)
 
+        unlinked = current - to_link
+        newly_linked = to_link - current
+
         # unlink the affects this tracker no longer covers
-        self.affects.remove(*(current - to_link))
+        self.affects.remove(*unlinked)
         self.affects.add(*to_link)
+
+        # remove/add above are bulk UPDATEs which fire no Affect post_save
+        # signals so the BU labels depending on tracker links are resynced here
+        flaw_ids_to_sync = {affect.flaw_id for affect in unlinked | newly_linked}
+        if flaw_ids_to_sync:
+            from osidb.models import BULabel, Flaw
+
+            for flaw in Flaw.objects.filter(uuid__in=flaw_ids_to_sync):
+                BULabel.sync_for_flaw(flaw)
 
     @property
     def is_acked(self):
