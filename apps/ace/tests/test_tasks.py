@@ -2185,6 +2185,44 @@ def test_sync_runs_for_eligible_default_workflow_states(
         )
 
 
+def test_sync_runs_for_eligible_review_workflow_states(
+    monkeypatch, ace_enabled, mock_querier
+):
+    """ACE must run for REVIEW states after NEW."""
+    eligible_states = (
+        "TRIAGE",
+        "ANALYSIS",
+        "PRE_SECONDARY_ASSESSMENT",
+    )
+    for state in eligible_states:
+        querier = mock_querier({"openssl": []})
+        monkeypatch.setattr("apps.ace.tasks.NewtopiaQuerier", querier)
+        flaw = FlawFactory(
+            components=["openssl"], workflow_name="REVIEW", workflow_state=state
+        )
+
+        result = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+        assert "skipped_reason" not in result, (
+            f"Expected ACE to run for REVIEW/{state}, got {result}"
+        )
+        assert querier.return_value.search.called, (
+            f"Expected NewtopiaQuerier.search to be called for REVIEW/{state}"
+        )
+
+
+def test_sync_skips_flaw_in_review_new_state(monkeypatch, ace_enabled):
+    """Flaws in REVIEW/NEW must be skipped."""
+    flaw = FlawFactory(
+        components=["openssl"], workflow_name="REVIEW", workflow_state="NEW"
+    )
+
+    result = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert result == {"skipped_reason": "workflow gate: not eligible"}
+    assert flaw.affects.count() == 0
+
+
 # ── Signal handler tests ──────────────────────────────────────────────────────
 
 
@@ -2555,6 +2593,102 @@ def test_signal_qualifies_on_unembargo(monkeypatch, signal_ace_enabled):
     assert [fn.__qualname__ for fn in calls] == [
         "qualify_flaw_on_first_entry.<locals>.qualify_on_commit"
     ]
+
+
+@pytest.mark.enable_signals
+def test_signal_qualifies_on_review_triage_promotion_with_strict_component(
+    monkeypatch, signal_ace_enabled
+):
+    """REVIEW/NEW to REVIEW/TRIAGE qualifies once and enqueues ACE for a strict component."""
+    from apps.workflows.signals import classification_changed
+    from collectors.component_mapping.models import StrictPackage
+
+    StrictPackage.objects.create(name="openssl", repos=["rhel-9"])
+    flaw = FlawFactory(
+        components=["openssl"], workflow_name="REVIEW", workflow_state="TRIAGE"
+    )
+    calls = _count_enqueues(monkeypatch)
+
+    classification_changed.send(
+        sender=Flaw,
+        instance=flaw,
+        old_classification={"workflow": "REVIEW", "state": "NEW"},
+        new_classification={"workflow": "REVIEW", "state": "TRIAGE"},
+    )
+
+    assert [fn.__qualname__ for fn in calls] == [
+        "qualify_flaw_on_first_entry.<locals>.qualify_on_commit"
+    ]
+    calls[0]()
+
+    flaw.refresh_from_db()
+    assert flaw.labels.filter(name=LABEL_AUTO_AFFECTS).exists()
+    assert flaw.assist_meta["ace_qualified"]["labels"] == [LABEL_AUTO_AFFECTS]
+    assert len(_ace_enqueues(calls)) == 1
+
+
+@pytest.mark.enable_signals
+def test_signal_qualifies_on_unembargo_to_review(monkeypatch, signal_ace_enabled):
+    """Leaving EMBARGOED for REVIEW/TRIAGE is the first chance to qualify."""
+    from apps.workflows.signals import classification_changed
+
+    flaw = FlawFactory(
+        components=["openssl"], workflow_name="REVIEW", workflow_state="TRIAGE"
+    )
+    calls = _count_enqueues(monkeypatch)
+
+    classification_changed.send(
+        sender=Flaw,
+        instance=flaw,
+        old_classification={"workflow": "EMBARGOED", "state": "SECONDARY_ASSESSMENT"},
+        new_classification={"workflow": "REVIEW", "state": "TRIAGE"},
+    )
+
+    assert [fn.__qualname__ for fn in calls] == [
+        "qualify_flaw_on_first_entry.<locals>.qualify_on_commit"
+    ]
+
+
+@pytest.mark.enable_signals
+def test_signal_does_not_qualify_on_review_state_change(
+    monkeypatch, signal_ace_enabled
+):
+    """Moving REVIEW/TRIAGE to REVIEW/ANALYSIS does not qualify again."""
+    from apps.workflows.signals import classification_changed
+
+    flaw = FlawFactory(
+        components=["openssl"], workflow_name="REVIEW", workflow_state="ANALYSIS"
+    )
+    calls = _count_enqueues(monkeypatch)
+
+    classification_changed.send(
+        sender=Flaw,
+        instance=flaw,
+        old_classification={"workflow": "REVIEW", "state": "TRIAGE"},
+        new_classification={"workflow": "REVIEW", "state": "ANALYSIS"},
+    )
+
+    assert calls == []
+
+
+@pytest.mark.enable_signals
+def test_signal_does_not_qualify_on_review_to_default(monkeypatch, signal_ace_enabled):
+    """Approval that moves REVIEW/TRIAGE to DEFAULT does not qualify again."""
+    from apps.workflows.signals import classification_changed
+
+    flaw = FlawFactory(
+        components=["openssl"], workflow_name="DEFAULT", workflow_state="ANALYSIS"
+    )
+    calls = _count_enqueues(monkeypatch)
+
+    classification_changed.send(
+        sender=Flaw,
+        instance=flaw,
+        old_classification={"workflow": "REVIEW", "state": "TRIAGE"},
+        new_classification={"workflow": "DEFAULT", "state": "ANALYSIS"},
+    )
+
+    assert calls == []
 
 
 @pytest.mark.enable_signals
