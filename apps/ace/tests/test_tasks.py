@@ -1363,6 +1363,7 @@ def test_pre_filter_chromium_special():
 
 class _FakeAffectSettingsCustomChromium:
     chromium_components = ["my-chromium"]
+    mozilla_components: list = []
     manual_triage_components: dict = {}
 
 
@@ -1379,6 +1380,17 @@ def test_pre_filter_chromium_components_configurable(monkeypatch):
 
     assert custom.workflow is SpecialWorkflow.CHROMIUM
     assert default.workflow is SpecialWorkflow.NONE
+
+
+@pytest.mark.django_db
+def test_pre_filter_mozilla_special():
+    flaw = FlawFactory(components=["firefox"], embargoed=False)
+
+    result = _pre_filter_component(flaw, "firefox", "")
+
+    assert result.action is PreFilterAction.SPECIAL
+    assert result.label == LABEL_AUTO_AFFECTS
+    assert result.workflow is SpecialWorkflow.MOZILLA
 
 
 # ── Cross-ecosystem guard ────────────────────────────────────────────────────
@@ -1527,11 +1539,13 @@ def test_pre_filter_non_trusted_pair_verified_proceeds():
 
 class _FakeAffectSettingsUnrestricted:
     chromium_components = []
+    mozilla_components: list = []
     manual_triage_components = {"kernel": []}
 
 
 class _FakeAffectSettingsEcosystemRestricted:
     chromium_components = []
+    mozilla_components: list = []
     manual_triage_components = {"kernel": ["Linux", "cargo"]}
 
 
@@ -1894,6 +1908,23 @@ def test_sync_chromium_applies_manual_triage(ace_enabled, chromium_streams):
 
     label = WorkflowLabel.objects.get(flaw=flaw, name=LABEL_MANUAL_TRIAGE)
     assert label.reason == CHROMIUM_MANUAL_TRIAGE_REASON
+
+
+@pytest.mark.django_db
+def test_sync_mozilla_applies_manual_triage(ace_enabled):
+    """Firefox CVEs get manual-triage and no auto-created affects."""
+    from apps.ace.constants import MOZILLA_MANUAL_TRIAGE_REASON
+
+    flaw = FlawFactory(
+        components=["firefox"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    label = WorkflowLabel.objects.get(flaw=flaw, name=LABEL_MANUAL_TRIAGE)
+    assert label.reason == MOZILLA_MANUAL_TRIAGE_REASON
+    assert stats["created"] == 0
+    assert flaw.affects.count() == 0
 
 
 # ── Go stdlib workflow ────────────────────────────────────────────────────────
@@ -4589,6 +4620,58 @@ def test_sync_downstream_chromium_keeps_legacy_fedora_all(
     assert "osv_status" not in chromium.assist_meta
     openssl = flaw.affects.get(ps_component="openssl")
     assert openssl.assist_meta["osv_status"] == OsvStatus.AFFECTED.value
+
+
+@pytest.mark.django_db
+def test_sync_downstream_skips_mozilla_firefox(monkeypatch, ace_enabled):
+    """Catalog hits for firefox are skipped; openssl is still created."""
+    from apps.ace.constants import MOZILLA_MANUAL_TRIAGE_REASON
+
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["firefox", "openssl"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        embargoed=False,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "firefox",
+                    "build_type": "rpm",
+                    "source_component": "firefox",
+                },
+                {
+                    "name": "openssl",
+                    "build_type": "rpm",
+                    "source_component": "openssl",
+                },
+            ],
+            ranges=[_OPENSSL_RANGE],
+        ),
+    )
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/firefox@140.0-1.el9?arch=src",
+                source_component="firefox",
+            ),
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+                source_component="openssl",
+            ),
+        ],
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert not flaw.affects.filter(ps_component="firefox").exists()
+    assert flaw.affects.filter(ps_component="openssl").exists()
+    label = WorkflowLabel.objects.get(flaw=flaw, name=LABEL_MANUAL_TRIAGE)
+    assert label.reason == MOZILLA_MANUAL_TRIAGE_REASON
 
 
 def test_sync_downstream_chromium_cvss_used_for_catalog_auto_resolve(
