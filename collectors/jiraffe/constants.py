@@ -20,6 +20,9 @@ JIRA_DT_FULL_FMT = "%Y-%m-%dT%H:%M:%S.%f%z"
 # Maximum age of connection to Jira in seconds, recommended value is 60
 JIRA_MAX_CONNECTION_AGE = get_env("JIRA_MAX_CONNECTION_AGE")
 
+# Jira issue link type used to link an OSIM task to the trackers it triggered
+JIRA_DIRECT_LINK_TYPE = "Triggers"
+
 # Jira label containing Bugzilla ID
 JIRA_BZ_ID_LABEL_RE = re.compile(r"flaw:bz#(\d+)")
 

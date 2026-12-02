@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from jira import Issue
+from jira.exceptions import JIRAError
 
+from collectors.jiraffe.constants import JIRA_DIRECT_LINK_TYPE
 from collectors.jiraffe.core import JiraConnector, JiraQuerier
 from collectors.jiraffe.exceptions import NonRecoverableJiraffeException
 
@@ -97,3 +99,54 @@ class TestJiraQuerier:
         assert any(
             tracker.fields.issuetype.name == "Vulnerability" for tracker in trackers
         )
+
+
+class TestJiraQuerierCreateIssueLink:
+    """
+    test the OSIM task to tracker issue link creation
+    """
+
+    def test_create_issue_link(self):
+        """
+        test that the link is created with the OSIM task as the inward issue
+        so that the tracker displays the inward phrase "is triggered by"
+        """
+        with patch.object(
+            JiraQuerier, "jira_conn", new_callable=PropertyMock
+        ) as mock_conn:
+            mock_conn.return_value.create_issue_link.return_value = MagicMock(
+                status_code=201
+            )
+            response = JiraQuerier().create_issue_link(
+                inward_issue="OSIM-62926",
+                outward_issue="OSIDB-1",
+            )
+
+        mock_conn.return_value.create_issue_link.assert_called_once_with(
+            type=JIRA_DIRECT_LINK_TYPE,
+            inwardIssue="OSIM-62926",
+            outwardIssue="OSIDB-1",
+        )
+        assert response.status_code == 201
+
+    def test_create_issue_link_error(self, caplog):
+        """
+        test that a Jira error is logged and reported back instead of raised
+        """
+        jira_response = MagicMock()
+        jira_response.json.return_value = {"errorMessages": ["No link type Triggers"]}
+        error = JIRAError(status_code=404, response=jira_response)
+
+        with patch.object(
+            JiraQuerier, "jira_conn", new_callable=PropertyMock
+        ) as mock_conn:
+            mock_conn.return_value.create_issue_link.side_effect = error
+            with caplog.at_level("ERROR"):
+                response = JiraQuerier().create_issue_link(
+                    inward_issue="OSIM-62926",
+                    outward_issue="OSIDB-1",
+                )
+
+        assert response.status_code == 404
+        assert response.data == {"errorMessages": ["No link type Triggers"]}
+        assert "Jira error when creating issue link" in caplog.text

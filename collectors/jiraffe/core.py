@@ -12,6 +12,7 @@ from osidb.helpers import safe_get_response_content
 
 from .constants import (
     HTTPS_PROXY,
+    JIRA_DIRECT_LINK_TYPE,
     JIRA_DT_FMT,
     JIRA_EMAIL,
     JIRA_MAX_CONNECTION_AGE,
@@ -239,6 +240,30 @@ class JiraQuerier(JiraConnector):
             logger.error(
                 (
                     f"Jira error when creating external link. Status code {e.status_code}, "
+                    f"Jira response {response_content}",
+                )
+            )
+            return Response(data=response_content, status=e.status_code)
+
+    def create_issue_link(self, inward_issue, outward_issue) -> Response:
+        """
+        Add an issue link between an OSIM task and a newly created tracker.
+
+        The link reads "<inward_issue> triggers <outward_issue>" so that the
+        tracker displays the inward phrase "is triggered by".
+        """
+        try:
+            response = self.jira_conn.create_issue_link(
+                type=JIRA_DIRECT_LINK_TYPE,
+                inwardIssue=inward_issue,
+                outwardIssue=outward_issue,
+            )
+            return Response(status=response.status_code)
+        except JIRAError as e:
+            response_content = safe_get_response_content(e.response)
+            logger.error(
+                (
+                    f"Jira error when creating issue link. Status code {e.status_code}, "
                     f"Jira response {response_content}",
                 )
             )

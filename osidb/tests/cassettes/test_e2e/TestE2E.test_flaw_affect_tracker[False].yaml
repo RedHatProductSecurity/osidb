@@ -2145,4 +2145,156 @@ interactions:
     status:
       code: 200
       message: OK
+- request:
+    body: null
+    headers:
+      Accept:
+      - application/json,*/*;q=0.9
+      Accept-Encoding:
+      - gzip, deflate
+      Cache-Control:
+      - no-cache
+      Connection:
+      - keep-alive
+      Content-Type:
+      - application/json
+      User-Agent:
+      - python-requests/2.32.4
+      X-Atlassian-Token:
+      - no-check
+    method: GET
+    uri: https://example.com/rest/api/2/issueLinkType
+  response:
+    body:
+      string: '{"issueLinkTypes": [{"id": "12310000", "name": "Blocks", "inward": "is
+        blocked by", "outward": "blocks", "self": "https://example.com/rest/api/2/issueLinkType/12310000"},
+        {"id": "12310001", "name": "Related", "inward": "relates to", "outward": "relates
+        to", "self": "https://example.com/rest/api/2/issueLinkType/12310001"}, {"id":
+        "12310010", "name": "Cloners", "inward": "is cloned by", "outward": "clones",
+        "self": "https://example.com/rest/api/2/issueLinkType/12310010"}, {"id": "12310020",
+        "name": "Triggers", "inward": "is triggered by", "outward": "triggers", "self":
+        "https://example.com/rest/api/2/issueLinkType/12310020"}]}'
+    headers:
+      Cache-Control:
+      - no-cache, no-store, no-transform
+      Content-Type:
+      - application/json;charset=UTF-8
+      x-content-type-options:
+      - nosniff
+      x-frame-options:
+      - SAMEORIGIN
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"type": {"name": "Triggers"}, "inwardIssue": {"key": "OSIM-20235"}, "outwardIssue":
+      {"key": "RHEL-59830"}, "comment": null}'
+    headers:
+      Accept:
+      - application/json,*/*;q=0.9
+      Accept-Encoding:
+      - gzip, deflate
+      Cache-Control:
+      - no-cache
+      Connection:
+      - keep-alive
+      Content-Type:
+      - application/json
+      User-Agent:
+      - python-requests/2.32.4
+      X-Atlassian-Token:
+      - no-check
+    method: POST
+    uri: https://example.com/rest/api/2/issueLink
+  response:
+    body:
+      string: ''
+    headers:
+      Cache-Control:
+      - no-cache, no-store, no-transform
+      Content-Type:
+      - application/json;charset=UTF-8
+      x-content-type-options:
+      - nosniff
+      x-frame-options:
+      - SAMEORIGIN
+    status:
+      code: 201
+      message: Created
+- request:
+    body: null
+    headers:
+      Accept:
+      - application/json,*/*;q=0.9
+      Accept-Encoding:
+      - gzip, deflate
+      Cache-Control:
+      - no-cache
+      Connection:
+      - keep-alive
+      Content-Type:
+      - application/json
+      User-Agent:
+      - python-requests/2.32.4
+      X-Atlassian-Token:
+      - no-check
+    method: GET
+    uri: https://example.com/rest/api/2/issueLinkType
+  response:
+    body:
+      string: '{"issueLinkTypes": [{"id": "12310000", "name": "Blocks", "inward": "is
+        blocked by", "outward": "blocks", "self": "https://example.com/rest/api/2/issueLinkType/12310000"},
+        {"id": "12310001", "name": "Related", "inward": "relates to", "outward": "relates
+        to", "self": "https://example.com/rest/api/2/issueLinkType/12310001"}, {"id":
+        "12310010", "name": "Cloners", "inward": "is cloned by", "outward": "clones",
+        "self": "https://example.com/rest/api/2/issueLinkType/12310010"}, {"id": "12310020",
+        "name": "Triggers", "inward": "is triggered by", "outward": "triggers", "self":
+        "https://example.com/rest/api/2/issueLinkType/12310020"}]}'
+    headers:
+      Cache-Control:
+      - no-cache, no-store, no-transform
+      Content-Type:
+      - application/json;charset=UTF-8
+      x-content-type-options:
+      - nosniff
+      x-frame-options:
+      - SAMEORIGIN
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"type": {"name": "Triggers"}, "inwardIssue": {"key": "OSIM-20235"}, "outwardIssue":
+      {"key": "RHEL-59831"}, "comment": null}'
+    headers:
+      Accept:
+      - application/json,*/*;q=0.9
+      Accept-Encoding:
+      - gzip, deflate
+      Cache-Control:
+      - no-cache
+      Connection:
+      - keep-alive
+      Content-Type:
+      - application/json
+      User-Agent:
+      - python-requests/2.32.4
+      X-Atlassian-Token:
+      - no-check
+    method: POST
+    uri: https://example.com/rest/api/2/issueLink
+  response:
+    body:
+      string: ''
+    headers:
+      Cache-Control:
+      - no-cache, no-store, no-transform
+      Content-Type:
+      - application/json;charset=UTF-8
+      x-content-type-options:
+      - nosniff
+      x-frame-options:
+      - SAMEORIGIN
+    status:
+      code: 201
+      message: Created
 version: 1

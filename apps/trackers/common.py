@@ -374,3 +374,16 @@ class TrackerQueryBuilder:
             label = flaw.cve_id or flaw.uuid
             lines.append((f"{base_url}/flaws/{flaw.uuid}", f"OSIM flaw {label}"))
         return lines
+
+    @property
+    def osim_task_keys(self):
+        """
+        OSIM task Jira keys of all the flaws, sorted and deduplicated,
+        empty when no flaw has an OSIM task
+        """
+        keys = set()
+        for flaw in self.flaws:
+            if not flaw.task_key:
+                continue
+            keys.add(flaw.task_key)
+        return sorted(keys)
