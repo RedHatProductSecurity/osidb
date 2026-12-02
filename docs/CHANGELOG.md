@@ -5,8 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+
+## [5.24.0] - 2026-12-02
 ### Added
 - Add team field to affects based on ps_product (OSIDB-5930)
+- Create ACE affects from the Aegis `_downstream` catalog when the flaw impact
+  is in `OSIDB_AFFECTS_DOWNSTREAM_CATALOG_ENABLED_IMPACTS` (default `[]`, off):
+  catalog search runs through lib-newtopia against bomq, and ranging prefers
+  stored UpstreamData (OSV, then CVEORG) before the sibling description-extract
+  `ranges` / `versions` (OSIDB-5810)
+- Add REVIEW workflow to flaws (OSIDB-5888)
 
 ### Changed
 - ACE moves Chromium CVEs to manual triage (OSIDB-5873)
@@ -18,9 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remove an N+1 query over alerts when serializing the children of a flaw
   (comments, CVSS scores, references, acknowledgments, package versions and
   upstream data) on `GET /flaws` (OSIDB-5680)
-
-### Fixed
+- Catalog package matching (``fuzzy=True``) rejects conflicting Go `/vN` majors
+  and scoped-vs-unscoped npm shorthand, matching Aegis seed matching without
+  changing component-path ranging (OSIDB-5810)
 - Backfill BU labels of all flaws touched since 2026-08-03, migrating the contributors of the old `*_bu` labels to the new team labels (OSIDB-5940)
+- Reject tracker creation and updates that would take an affect from another tracker (OSIDB-5914)
+- Saving a CVSS record can revert a public flaw to internal visibility through a stale 
+  cached parent, without changing its workflow state (OSIDB-5846)
 
 ## [5.23.4] - 2026-11-25
 ### Changed
@@ -28,20 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [5.23.3] - 2026-11-24
 ### Added
-- Create ACE affects from the Aegis `_downstream` catalog when the flaw impact
-  is in `OSIDB_AFFECTS_DOWNSTREAM_CATALOG_ENABLED_IMPACTS` (default `[]`, off):
-  catalog search runs through lib-newtopia against bomq, and ranging prefers
-  stored UpstreamData (OSV, then CVEORG) before the sibling description-extract
-  `ranges` / `versions` (OSIDB-5810)
-
-### Fixed
-- Catalog package matching (``fuzzy=True``) rejects conflicting Go `/vN` majors
-  and scoped-vs-unscoped npm shorthand, matching Aegis seed matching without
-  changing component-path ranging (OSIDB-5810)
-
-### Added
 - implement affect-based trigger to keep BU labels in sync (OSIDB-5710)
-- Add REVIEW workflow to flaws (OSIDB-5888)
 
 ### Changed
 - Bulk `PUT /affects/bulk` updates valid batches in one write and rejects the whole batch if any affect is invalid (OSIDB-4946)
@@ -53,20 +52,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ACE qualifies a flaw once and creates affects only when the `auto-affects` label is applied. Low-confidence components receive `potential-rejection` and no affects (OSIDB-5735)
 
 ### Fixed
-- Reject tracker creation and updates that would take an affect from another tracker (OSIDB-5914)
 - Remove an N+1 query over affects when serializing the flaw `trackers` field on `GET /flaws` (OSIDB-5681)
 - Manage ACL-write indexes and remove redundant database indexes (OSIDB-5854).
 
 ## [5.23.2] - 2026-11-12
+### Added
+- Add Link to OSIM flaw in tracker description (OSIDB-5704)
+
 ### Changed
 - Deprecate the tracker `sync_to_bz` parameter: it remains accepted but has no effect;
   tracker creation and updates no longer sync related flaws to Bugzilla (OSIDB-5864).
 - Recover the CVE.org collector checkout after interrupted updates (OSIDB-5865)
 - Flaw components filter is now case-insensitive (OSIDB-5499)
-
-### Fixed
-- Saving a CVSS record can revert a public flaw to internal visibility through a stale 
-  cached parent, without changing its workflow state (OSIDB-5846)
 
 ## [5.23.1] - 2026-11-09
 ### Fixed
@@ -97,10 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added filter (aegis_processed) for flaws processed by Aegis/osidb-bot (OSIDB-4817)
 - Extend stats API with tracker counts (OSIDB-5664)
 - Add Link to Manifest in Tracker References (OSIDB-5705)
-- Add Link to OSIM flaw in tracker description (OSIDB-5704)
 
 ### Changed
 - Require a verified mapping before trusting multi-name component lists that are not trusted pairs (OSIDB-5677)
+- Unify the definition of a resolved affect - only NEW:NOVALUE is unresolved (OSIDB-5744)
 
 ### Fixed
 - Normalize lowercase stream impact values in product definitions collector (OSIDB-5785)
@@ -119,11 +116,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Do not clear and re-add tracker affect links on every sync (OSIDB-5475)
 - rename PsUpdateStream.minimal_impact to impact so it gets loaded
 - Fix a classification race condition and fix affected flaws (OSIDB-5330)
-- Normalize lowercase stream impact values in product definitions collector (OSIDB-5785)
-
-### Changed
-- Skip response metadata for 204 responses in the OpenAPI schema (OSIDB-5599)
-- Unify the definition of a resolved affect - only NEW:NOVALUE is unresolved (OSIDB-5744)
 
 ## [5.20.2] - 2026-10-09
 ### Changed
@@ -133,12 +125,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Jira trackers are now linked to affects solely from the tracker side (Jira labels);
   linking from the flaw side (`meta_attr["jira_trackers"]`) has been removed (OSIDB-5721)
-- Reduce redundant ACL propagation during workflow visibility updates (OSIDB-5732)
 
 ## [5.20.0] - 2026-10-01
 ### Changed
 - Align CRA SRP AEV and SI milestone payload ordering, mitigation tracking fields,
   and final AEV mitigation inheritance from the 72h report (OSIDB-5616)
+
+### Fixed
+- Jira OSIM task now syncs when the flaw workflow state changes automatically (OSIDB-5331)
 
 ## [5.19.0] - 2026-10-01
 ### Added
@@ -148,13 +142,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OSIDB_STATS_ENABLED` feature flag and disabled by default pending a security
   review of impact/workflow grouping; returns 423 while disabled (OSIDB-5290, OSIDB-5695)
 - Add PS update stream `minimal_impact` field defining the lowest impact for tracker filing (OSIDB-4813)
-- Add CVSS and label history to audit endpoint as child entities (OSIDB-5686)
+- Add Unique Numbering for Multiple Additional Information Requests (OSIDB-5483)
+- Add relation-aware flaw audit history backed by concrete affect and tracker
+  audit tables, including deleted affect history (OSIDB-4999)
 
 ### Changed
 - Change default,collectors queues for high/low priority queues (OSIDB-5513)
+- Add SRP payload field schema metadata for CRA milestone dialogs (OSIDB-5604, OSIDB-5615, OSIDB-5616, OSIDB-5617, OSIDB-5618, OSIDB-5619, OSIDB-5620)
 
 ### Fixed
-- Jira OSIM task now syncs when the flaw workflow state changes automatically (OSIDB-5331)
+- Fix 14-days due date in AEV needs to be editable (OSIDB-5549)
 
 ## [5.18.2] - 2026-09-18
 ### Fixed
@@ -163,7 +160,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [5.18.1] - 2026-09-17
 ### Changed
-- Add SRP payload field schema metadata for CRA milestone dialogs (OSIDB-5604, OSIDB-5615, OSIDB-5616, OSIDB-5617, OSIDB-5618, OSIDB-5619, OSIDB-5620)
 - Hummingbird affect resolution is now separate from ACE/ARGUS workflow (OSIDB-5534)
 
 ### Fixed
@@ -171,24 +167,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   just the next one (e.g., both rhel-9.9 and rhel-9.10 when latest Z is rhel-9.8.z,
   but not rhel-9.7) (OSIDB-5535)
 
-### Added
-- Add Unique Numbering for Multiple Additional Information Requests (OSIDB-5483)
-
 ## [5.18.0] - 2026-09-10
 ### Added
 - Add `resolved_dt` recording when a flaw enters the DONE workflow state (OSIDB-5467)
-
-### Changed
-- prefer relevant trackers over duplicates (OSIDB-5449)
-- Remove additional information from report type (OSIDB-5437)
-- Make reference id and url optional (OSIDB-5436)
-- Remove Flaw signal to create report (OSIDB-5462)
-- Change srp report status choices (OSIDB-5442)
-- Change srp milestones status choices (OSIDB-5441)
-
-### Fixed
-- Fallback to Aegis' suggested ecosystem if not available in OSIDB (OSIDB-5353)
-- Fix Bugzilla flaw bug not in sync with the flaw (OSIDB-5332)
+- Support `labels.any.<field>` / `labels.all.<field>` DjangoQL quantifiers for
+  `contributor`, `state` and `relevant` label properties (OSIDB-5212)
 - Add new module "apps.regulatory_reporting" (OSIDB-5127)
 - Add new Models SRPReport and SRPReportMilestone (OSIDB-5066)
 - Add `upstream maintainer` notification models (OSIDB-5076)
@@ -213,14 +196,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add owner and submitted_at fields to SRP report milestones (OSIDB-5439)
 - Add Top-Level SRP Report Status Filtering to Advanced Search (OSIDB-5487)
 - Add milestone field to support additional information (OSIDB-5482)
-- Fix 14-days due date in AEV needs to be editable (OSIDB-5549)
+
+### Changed
+- prefer relevant trackers over duplicates (OSIDB-5449)
+- Remove additional information from report type (OSIDB-5437)
+- Make reference id and url optional (OSIDB-5436)
+- Remove Flaw signal to create report (OSIDB-5462)
+- Change srp report status choices (OSIDB-5442)
+- Change srp milestones status choices (OSIDB-5441)
+
+### Fixed
+- Fallback to Aegis' suggested ecosystem if not available in OSIDB (OSIDB-5353)
+- Fix Bugzilla flaw bug not in sync with the flaw (OSIDB-5332)
 
 ## [5.17.1] - 2026-08-31
 ### Added
 - make sure that the flaw impact is always at or above any affect override (OSIDB-5389)
 - Provide insights into chosen affectedness/resolution by automation (OSIDB-5345)
-- Support `labels.any.<field>` / `labels.all.<field>` DjangoQL quantifiers for
-  `contributor`, `state` and `relevant` label properties (OSIDB-5212)
 
 ### Changed
 - exclude pre-Argus and already done flaws from workflow re-classification (OSIDB-5406)
@@ -232,10 +224,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   applies to latest Z-stream and next Y-stream (e.g., rhel-9.8.z and rhel-9.9,
   not rhel-9.2.z or rhel-9.10) (OSIDB-5459)
 - Fix a race condition which prevented ACE triggering (OSIDB-5473)
-
-### Added
-- Add relation-aware flaw audit history backed by concrete affect and tracker
-  audit tables, including deleted affect history (OSIDB-4999)
 
 ## [5.17.0] - 2026-08-26
 ### Added
@@ -365,8 +353,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - deprecate workflow manipulation endpoints
 - disconnect OSIDB workflow:state from the Jira
 - stop classifying legacy flaws
-
-### Removed
 - Deprecate Errata Tool (OSIDB-5156)
 
 ## [5.12.0] - 2026-06-25
@@ -401,12 +387,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Allow adding labels to flaws in any workflow state, including DONE (OSIDB-4986)
+- Extend Gunicorn keepalive time to 301 seconds to prevent race conditions with HAProxy timeout. (OSIDB-4918)
 
 ### Fixed
 - Exclude streams with no offer from tracker suggestions response (OSIDB-4977)
-
-### Changed
-- Extend Gunicorn keepalive time to 301 seconds to prevent race conditions with HAProxy timeout. (OSIDB-4918)
 
 ## [5.10.3] - 2026-05-06
 ### Fixed
@@ -486,7 +470,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flaw can have only one CWE (OSIDB-4744)
 - Allow empty Flaw.components in NEW and REJECTED workflow states (OSIDB-4799)
 
-## Fixed
+### Fixed
 - Fix different cveorg collect behavior (OSIDB-4798)
 
 ## [5.5.1] - 2026-02-13
@@ -508,7 +492,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow updates for flaw labels in any workflow state (OSIDB-4737)
 - Fix empty CVSS scores existing for not affected affects (OSIDB-4726)
 
-## Removed
+### Removed
 - Remove CWE ID collection from collectors (OSIDB-4742)
 
 ## [5.4.1] - 2026-01-15
