@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (comments, CVSS scores, references, acknowledgments, package versions and
   upstream data) on `GET /flaws` (OSIDB-5680)
 
+### Fixed
+- Backfill BU labels of all flaws touched since 2026-08-03, migrating the contributors of the old `*_bu` labels to the new team labels (OSIDB-5940)
+
 ## [5.23.4] - 2026-11-25
 ### Changed
 - Source BU labels directly from PS product team values (OSIDB-5922)
