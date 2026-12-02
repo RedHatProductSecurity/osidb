@@ -17,6 +17,7 @@ htmlcov/
 local-requirements.*
 logs/
 mypyreport/
+.mypy_cache/
 __pycache__/
 .pytest_cache/
 .python-version

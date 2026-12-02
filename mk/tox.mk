@@ -8,7 +8,7 @@
 .PHONY : lint-all
 lint-all: osidb collectors apps check-testenv
 	@echo ">running all CI lint checks"
-	$(tox) -e secrets,ruff-check,ruff-isort,ruff-format,migrations,schema-check
+	$(tox) -e secrets,ruff-check,ruff-isort,ruff-format,migrations,schema-check,conventions,typecheck
 
 
 #***********************************
@@ -57,12 +57,12 @@ update-schema: osidb collectors apps check-testenv
 
 
 #***********************************
-### Static typecheck with mypy
+### Static typecheck with mypy (ratcheted against .mypy-baseline)
 #***********************************
 .PHONY : typecheck
 typecheck: osidb collectors apps check-testenv
 	@echo ">running mypy"
-	$(tox) -e mypy
+	$(tox) -e typecheck
 
 
 #***********************************

@@ -33,24 +33,18 @@ functionality, or testability of the project will generally not be accepted.
 * Ensure the PR description clearly describes the problem and solution.
 
 * Include the relevant issue number if applicable. There is a Jira automation
-  which changes the state of the mentioned Jira issues accordingly. Expected
-  format of the issue mention starts with word `Closes` or `Fixes` (**C or F must be uppercase**)
-  followed by a Jira ID:
+  which changes the state of the mentioned Jira issues accordingly. Simply
+  mention the Jira ID in the PR title or description — no special keyword
+  is required:
 
   ```
-  Closes OSIDB-111
-  ```
-  OR
-  ```
-  Fixes OSIDB-111
+  OSIDB-111
   ```
 
-  To mention multiple Jira IDs, you need to use multiple keywords:
+  To mention multiple Jira IDs, list each ID:
 
   ```
-  Closes OSIDB-111
-  Closes OSIDB-222
-  Fixes OSIDB-333
+  OSIDB-111 OSIDB-222 OSIDB-333
   ```
 
   Creating or editing a PR which mentions the Jira issues will transfer the status of all the mentioned Jira issues

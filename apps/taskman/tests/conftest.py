@@ -1,7 +1,7 @@
 import pytest
 
+from apps.taskman.constants import TASKMAN_API_VERSION
 from osidb.constants import OSIDB_API_VERSION, OSIDB_API_VERSION_NEXT
-from taskman.constants import TASKMAN_API_VERSION
 
 
 @pytest.fixture(autouse=True)

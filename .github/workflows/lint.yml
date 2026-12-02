@@ -100,3 +100,43 @@ jobs:
         run: uv tool install tox==4.28.1 -w tox-uv==1.26.2
       - name: Ensure the OpenAPI schema has been generated
         run: uvx tox -e schema-check
+  conventions:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # full history is needed so that the conventions check can
+          # diff against origin/master
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.3"
+      - name: Install tox and tox-uv
+        run: uv tool install tox==4.28.1 -w tox-uv==1.26.2
+      - name: Ensure no deprecated conventions are introduced
+        run: uvx tox -e conventions
+  typecheck:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install required ubuntu packages
+        run: sudo apt update && sudo apt install libkrb5-dev build-essential python3-dev libldap2-dev libsasl2-dev libssl-dev
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.3"
+      - name: Install tox and tox-uv
+        run: uv tool install tox==4.28.1 -w tox-uv==1.26.2
+      - name: Type check the codebase with mypy (ratcheted against .mypy-baseline)
+        run: uvx tox -e typecheck

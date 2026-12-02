@@ -1,6 +1,8 @@
+import inspect
 import uuid
 
 import pytest
+from django.apps import apps
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.search import SearchVectorField
@@ -18,7 +20,13 @@ from apps.workflows.workflow import WorkflowFramework
 from osidb.acls import ACL
 from osidb.core import generate_acls
 from osidb.exceptions import DataInconsistencyException
-from osidb.mixins import ACLMixinVisibility, Alert, AlertMixin, SearchVectorMixin
+from osidb.mixins import (
+    ACLMixinVisibility,
+    Alert,
+    AlertMixin,
+    SearchVectorMixin,
+    validator,
+)
 from osidb.models import (
     Affect,
     Flaw,
@@ -1508,3 +1516,55 @@ class TestMultiMixinIntegration:
         body = response.json()
         # Alert is still on the database but is stale
         assert len(body["alerts"]) == alerts.count() - 1
+
+
+def _validator_methods_missing_kwargs(models):
+    """
+    Return a list of "<Model>.<method>" strings for validator methods
+    whose signature does not accept **kwargs.
+    """
+    offenders = []
+    for model in models:
+        for name in getattr(model, "_validators", None) or []:
+            method = getattr(model, name, None)
+            if method is None:
+                continue
+            signature = inspect.signature(method)
+            if not any(
+                parameter.kind == inspect.Parameter.VAR_KEYWORD
+                for parameter in signature.parameters.values()
+            ):
+                offenders.append(f"{model.__name__}.{name}")
+    return offenders
+
+
+class TestValidatorSignatures:
+    """
+    AlertMixin.validate() invokes every @validator method with keyword
+    arguments (e.g. ``dry_run``), so each validator must accept ``**kwargs``
+    even when it does not use it.
+    """
+
+    def test_validator_methods_accept_kwargs(self):
+        """All validators of all registered models must accept **kwargs."""
+        offenders = _validator_methods_missing_kwargs(apps.get_models())
+        assert not offenders, (
+            "validator methods must accept **kwargs even when unused, as "
+            "AlertMixin.validate() calls them with keyword arguments: "
+            f"{offenders}"
+        )
+
+    @isolate_apps("osidb")
+    def test_detects_validator_without_kwargs(self):
+        """A validator without **kwargs must be detected by the check."""
+
+        class BadValidatorModel(AlertMixin):
+            name = models.CharField(max_length=10)
+
+            @validator
+            def _validate_without_kwargs(self):
+                pass
+
+        assert _validator_methods_missing_kwargs([BadValidatorModel]) == [
+            "BadValidatorModel._validate_without_kwargs"
+        ]
