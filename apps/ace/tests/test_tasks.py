@@ -1,9 +1,17 @@
 """Tests for apps.ace.tasks.
 
-lib_newtopia is an optional dependency that may not be installed in the test
-environment. All tests use the ``ace_enabled`` fixture to patch
-``HAS_LIB_NEWTOPIA=True`` and monkeypatch ``NewtopiaQuerier`` directly so that
-the real network-calling library is never invoked.
+lib_newtopia is an internal, optional dependency that is not installable in
+public CI, so tests that exercise the task flow use the ``ace_enabled``
+fixture. It patches ``HAS_LIB_NEWTOPIA=True`` and replaces the version
+comparison engine with the scripted doubles from
+``apps.ace.tests.version_stubs``; ``NewtopiaQuerier`` is monkeypatched
+directly so the real network-calling library is never invoked. Tests that
+range versions script the verdict for each result purl on the fixture's
+return value (``ace_enabled.set_verdict`` / ``set_candidates``), so a test
+can never pass while comparing versions it did not decide. The real engine
+is exercised by ``test_version_engine.py`` where lib_newtopia is installed.
+Tests of purely local logic (pre-filters, component resolution, ecosystem
+extraction) run everywhere.
 """
 
 import json
@@ -24,12 +32,13 @@ from apps.ace.tasks import (
     PreFilterAction,
     SpecialWorkflow,
     _aegis_ecosystems,
+    _catalog_hit_range_outcome,
     _is_go_stdlib_component,
     _pre_filter_component,
     _resolve_component,
     sync_flaw_affects_from_newcli,
 )
-from apps.ace.version import OsvStatus
+from apps.ace.tests.version_stubs import StubOsvStatus
 from osidb.models import Flaw, Impact
 from osidb.models.affect import Affect, NotAffectedJustification
 from osidb.models.flaw.label import WorkflowLabel
@@ -371,8 +380,9 @@ def test_sync_marks_notaffected_when_version_outside_range(
     monkeypatch, ace_enabled, mock_querier, result, upstream_purls_openssl_rpm
 ):
     """
-    lib_newtopia returns openssl@3.5.1 but the OSV range says fixed at 3.0.9.
-    The created affect must be NOTAFFECTED.
+    A NOT_AFFECTED verdict for a result row must create a NOTAFFECTED affect
+    and count it in marked_notaffected (the out-of-range decision itself is
+    the engine's, covered by test_version_engine.py).
     """
     flaw = FlawFactory(
         components=["openssl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
@@ -382,6 +392,11 @@ def test_sync_marks_notaffected_when_version_outside_range(
     results = [
         result("rhel-9.8.z", "pkg:rpm/redhat/openssl@3.5.1-7.el9_7?arch=src"),
     ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.5.1-7.el9_7?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.5.1",
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -398,8 +413,9 @@ def test_sync_creates_affected_when_version_in_range(
     monkeypatch, ace_enabled, mock_querier, result, upstream_purls_openssl_rpm
 ):
     """
-    lib_newtopia returns openssl@3.0.7 which is inside the OSV range (< 3.0.9).
-    The created affect must be AFFECTED (auto_resolve applies).
+    An AFFECTED verdict for a result row must create an affect that
+    auto_resolve applies to (the in-range decision itself is the engine's,
+    covered by test_version_engine.py).
     """
     PsUpdateStreamFactory(name="rhel-9.8.z")
     flaw = FlawFactory(
@@ -410,6 +426,11 @@ def test_sync_creates_affected_when_version_in_range(
     results = [
         result("rhel-9.8.z", "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src"),
     ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -512,7 +533,7 @@ def test_sync_no_range_requires_manual_triage(
 
 @pytest.mark.parametrize(
     "osv_status",
-    [OsvStatus.NO_MATCH, OsvStatus.NO_RANGE, OsvStatus.UNKNOWN],
+    ["no_match", "no_range", "unknown"],
 )
 def test_sync_unresolved_osv_status_requires_manual_triage(
     monkeypatch,
@@ -522,6 +543,8 @@ def test_sync_unresolved_osv_status_requires_manual_triage(
     upstream_purls_mistune_pypi,
     osv_status,
 ):
+    # resolve the parametrized status value through the (stub) enum
+    osv_status = StubOsvStatus(osv_status)
     flaw = FlawFactory(
         components=["mistune"], workflow_name="DEFAULT", workflow_state="TRIAGE"
     )
@@ -565,6 +588,9 @@ def test_sync_fixed_mistune_version_marks_not_affected(
         "apps.ace.tasks.NewtopiaQuerier",
         mock_querier({"mistune": [result("rhoai-3.5", "pkg:pypi/mistune@3.3.3")]}),
     )
+    ace_enabled.set_verdict(
+        "pkg:pypi/mistune@3.3.3", StubOsvStatus.NOT_AFFECTED, "3.3.3"
+    )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -590,6 +616,11 @@ def test_sync_assist_meta_includes_osv_fields(
     results = [
         result("rhel-9.8.z", "pkg:rpm/redhat/openssl@3.5.1-7.el9_7?arch=src"),
     ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.5.1-7.el9_7?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.5.1",
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -599,7 +630,7 @@ def test_sync_assist_meta_includes_osv_fields(
     affect = flaw.affects.get()
     meta = affect.assist_meta
     assert meta["osv_range_used"] == "< 3.0.9"
-    assert meta["osv_version_checked"] == "3.5.1-7.el9_7"
+    assert meta["osv_version_checked"] == "3.5.1"
     assert meta["osv_status"] == "not_affected"
 
 
@@ -616,6 +647,16 @@ def test_sync_returns_marked_notaffected_count(
         result("rhel-9.8.z", "pkg:rpm/redhat/openssl@3.5.1-7.el9_7?arch=src"),
         result("rhel-8.8.0.z", "pkg:rpm/redhat/openssl@3.5.1-7.el8?arch=src"),
     ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.5.1-7.el9_7?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.5.1",
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.5.1-7.el8?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.5.1",
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -634,13 +675,14 @@ def test_sync_returns_marked_notaffected_count(
 # ── NO_VERSION fallback tests ──────────────────────────────────────────────────
 
 
-def test_sync_container_purl_extracts_dep_version(
+def test_sync_container_row_notaffected_verdict(
     monkeypatch, ace_enabled, mock_querier, upstream_purls_openssl_rpm, result
 ):
     """
     Container/OCI PURLs carry no package version — the real dependency version
-    lives in sources[].dependencies[].  ACE must extract it and compare against
-    the OSV range.  openssl 3.5.1 is outside "< 3.0.9" → NOTAFFECTED.
+    lives in sources[].dependencies[] and only the engine sees it.  A
+    NOT_AFFECTED verdict for such a row must create a NOTAFFECTED affect
+    carrying the container PURL and the checked version in assist_meta.
     """
     flaw = FlawFactory(
         components=["openssl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
@@ -658,6 +700,11 @@ def test_sync_container_purl_extracts_dep_version(
             sources=[src],
         ),
     ]
+    ace_enabled.set_verdict(
+        "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.5.1",
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -668,15 +715,15 @@ def test_sync_container_purl_extracts_dep_version(
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
     assert affect.assist_meta["osv_status"] == "not_affected"
-    assert affect.assist_meta["osv_version_checked"] == "3.5.1-7.el9_7"
+    assert affect.assist_meta["osv_version_checked"] == "3.5.1"
 
 
-def test_sync_container_purl_dep_version_in_range_affected(
+def test_sync_container_row_affected_verdict(
     monkeypatch, ace_enabled, mock_querier, upstream_purls_openssl_rpm, result
 ):
     """
-    Container PURL with dependency version inside the range → AFFECTED.
-    openssl 3.0.7 is inside "< 3.0.9".
+    An AFFECTED verdict for a container row must create an AFFECTED affect
+    carrying the container PURL (auto_resolve applies).
     """
     PsUpdateStreamFactory(name="hummingbird-1")
     flaw = FlawFactory(
@@ -693,6 +740,11 @@ def test_sync_container_purl_dep_version_in_range_affected(
             sources=[src],
         ),
     ]
+    ace_enabled.set_verdict(
+        "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -703,38 +755,6 @@ def test_sync_container_purl_dep_version_in_range_affected(
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
     assert affect.assist_meta["osv_status"] == "affected"
-
-
-def test_sync_build_nvr_fallback_version_extraction(
-    monkeypatch, ace_enabled, mock_querier, upstream_purls_openssl_rpm, result
-):
-    """
-    When neither PURL version nor sources.dependencies are available, fall back
-    to build_nvr for version extraction.
-    """
-    flaw = FlawFactory(
-        components=["openssl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
-    )
-    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_openssl_rpm)
-
-    results = [
-        result(
-            "hummingbird-1",
-            "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
-            build_nvr="openssl-3.5.1-7.el9_7",
-            build_name="openssl",
-        ),
-    ]
-    monkeypatch.setattr(
-        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
-    )
-
-    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
-
-    assert stats["marked_notaffected"] == 1
-    affect = flaw.affects.get()
-    assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
-    assert affect.assist_meta["osv_version_checked"] == "3.5.1-7.el9_7"
 
 
 def test_sync_no_version_creates_new_affect(
@@ -756,6 +776,10 @@ def test_sync_no_version_creates_new_affect(
             "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
         ),
     ]
+    ace_enabled.set_verdict(
+        "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
+        StubOsvStatus.NO_VERSION,
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -790,6 +814,10 @@ def test_sync_no_version_applies_manual_triage_label(
             "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
         ),
     ]
+    ace_enabled.set_verdict(
+        "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
+        StubOsvStatus.NO_VERSION,
+    )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
     )
@@ -799,37 +827,192 @@ def test_sync_no_version_applies_manual_triage_label(
     assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
 
 
-def test_sync_unrelated_build_nvr_returns_no_version(
-    monkeypatch, ace_enabled, mock_querier, upstream_purls_openssl_rpm, result
+def test_sync_parent_build_purl_ranges_by_bundled_component_version(
+    monkeypatch, ace_enabled, mock_querier, result
 ):
     """
-    When build_name does not match the queried component, build_nvr must
-    not be used for version extraction — the affect should be NEW, not
-    NOTAFFECTED with the container build's version.
+    A build-level PURL that merely bundles the queried component must be
+    ranged by the component's own version from sources[].dependencies[],
+    never by the parent build's PURL version (OSIDB-5947).
     """
+    PsUpdateStreamFactory(name="hummingbird-1")
     flaw = FlawFactory(
-        components=["openssl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+        components=["widget"], workflow_name="DEFAULT", workflow_state="TRIAGE"
     )
-    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_openssl_rpm)
+    UpstreamDataFactory(
+        flaw=flaw,
+        upstream_purls=[
+            {
+                "purl": "pkg:npm/widget",
+                "name": "widget",
+                "ecosystem": "npm",
+                "ranges": [
+                    {
+                        "type": "SEMVER",
+                        "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                    }
+                ],
+                "versions": [],
+            }
+        ],
+    )
 
+    dep = SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+    src = SimpleNamespace(dependencies=[dep])
     results = [
         result(
             "hummingbird-1",
-            "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
-            build_nvr="python-cryptography-container-42.0.8-1.hum1",
-            build_name="python-cryptography-container",
+            "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+            sources=[src],
         ),
     ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/parent@9.0.0-1?arch=src", StubOsvStatus.AFFECTED, "1.0.0"
+    )
     monkeypatch.setattr(
-        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": results})
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"widget": results})
     )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
 
-    assert stats["created"] == 1
+    # ACE hands the upstream range, the queried component names and the
+    # whole row to the engine; which version of the row it then picks is
+    # the engine's contract (test_version_engine.py).
+    (evaluator,) = ace_enabled.evaluators
+    assert evaluator.range_expr == "< 2.0.0"
+    assert evaluator.component == ["widget"]
+    assert evaluator.ecosystems == "npm"
+    assert evaluator.evaluated == results
+
+    assert stats["marked_notaffected"] == 0
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == "affected"
+    assert affect.assist_meta["osv_version_checked"] == "1.0.0"
+
+
+def test_sync_parent_build_purl_without_component_version_is_no_version(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    """
+    A parent build that bundles the component but carries no version of it
+    must yield NO_VERSION — never a range verdict computed from the parent
+    build's own PURL version (OSIDB-5947).
+    """
+    flaw = FlawFactory(
+        components=["widget"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(
+        flaw=flaw,
+        upstream_purls=[
+            {
+                "purl": "pkg:npm/widget",
+                "name": "widget",
+                "ecosystem": "npm",
+                "ranges": [
+                    {
+                        "type": "SEMVER",
+                        "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                    }
+                ],
+                "versions": [],
+            }
+        ],
+    )
+
+    results = [
+        result(
+            "hummingbird-1",
+            "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+            build_nvr="parent-9.0.0-1",
+            build_name="parent",
+        ),
+    ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/parent@9.0.0-1?arch=src", StubOsvStatus.NO_VERSION
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"widget": results})
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 0
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NEW
     assert affect.assist_meta["osv_status"] == "no_version"
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
+
+
+def test_sync_renamed_own_build_ranged_by_component_names(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    """
+    A component's own build shipped under a renamed downstream package
+    (CPAN's DBI as the perl-DBI RPM) must be ranged: the realistic
+    upstream purl only carries the upstream package name, so the row is
+    identified by the queried component names — the flaw component and
+    its resolved downstream package name (OSIDB-5947).
+    """
+    from collectors.component_mapping.models import (
+        ComponentMapEntry,
+        VerifiedMapping,
+    )
+
+    # The CVE names the CPAN module DBI; the mapping resolves it to the
+    # downstream RPM package name used to query newtopia.
+    ComponentMapEntry.objects.create(name="DBI", upstream_packages="perl-DBI")
+    VerifiedMapping.objects.create(name="DBI", upstream_package="perl-DBI")
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["DBI"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(
+        flaw=flaw,
+        upstream_purls=[
+            {
+                # realistic OSV shape: the upstream purl names the upstream
+                # package (DBI), never the downstream RPM name (perl-DBI)
+                "purl": "pkg:cpan/DBI",
+                "name": "DBI",
+                "ecosystem": "cpan",
+                "ranges": [
+                    {
+                        "type": "ECOSYSTEM",
+                        "events": [{"introduced": "0"}, {"fixed": "1.632"}],
+                    }
+                ],
+                "versions": [],
+            }
+        ],
+    )
+
+    # the component's own downstream build, fixed after the range bound
+    purl = "pkg:rpm/redhat/perl-DBI@1.643-7.el9?arch=src"
+    results = [result("rhel-9.8.z", purl)]
+    ace_enabled.set_verdict(purl, StubOsvStatus.NOT_AFFECTED, "1.643")
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"perl-DBI": results})
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    # The row is identified by the queried component names: the resolved
+    # downstream package name and the flaw component, while the upstream
+    # purl name (DBI) is already covered by the flaw component.
+    (evaluator,) = ace_enabled.evaluators
+    assert evaluator.range_expr == "< 1.632"
+    assert evaluator.component == ["perl-DBI", "DBI"]
+    assert evaluator.ecosystems == "cpan"
+    assert evaluator.evaluated == results
+
+    assert stats["created"] == 1
+    assert stats["marked_notaffected"] == 1
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
+    assert affect.ps_component == "perl-DBI"
+    assert affect.assist_meta["osv_status"] == "not_affected"
+    assert affect.assist_meta["osv_version_checked"] == "1.643"
 
 
 # ── Ecosystem scoping tests ────────────────────────────────────────────────────
@@ -2135,6 +2318,9 @@ def test_sync_passes_ecosystem_for_purl_less_entry(
     kernel_results = [
         result("rhel-9.8.z", "pkg:rpm/redhat/kernel@6.5.0-1.el9?arch=src"),
     ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/kernel@6.5.0-1.el9?arch=src", StubOsvStatus.AFFECTED, "6.5.0"
+    )
 
     # Track what ecosystem parameter was passed to newtopia
     search_kwargs = []
@@ -2987,7 +3173,7 @@ def test_hummingbird_sync_resolves_without_osv_match(
 
     affect = flaw.affects.get()
     assert stats["created"] == 1
-    assert affect.assist_meta["osv_status"] == OsvStatus.NO_MATCH.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.NO_MATCH.value
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
     assert affect.resolution == Affect.AffectResolution.DELEGATED
     assert "no_match" in affect.affectedness_explanation
@@ -2998,11 +3184,11 @@ def test_hummingbird_sync_resolves_without_osv_match(
 @pytest.mark.parametrize(
     "status",
     [
-        OsvStatus.AFFECTED,
-        OsvStatus.NO_MATCH,
-        OsvStatus.NO_RANGE,
-        OsvStatus.NO_VERSION,
-        OsvStatus.UNKNOWN,
+        "affected",
+        "no_match",
+        "no_range",
+        "no_version",
+        "unknown",
     ],
 )
 @pytest.mark.parametrize("module_key", ["HUM", "OTHER", None])
@@ -3011,6 +3197,8 @@ def test_hummingbird_sync_resolves_other_non_negative_osv_statuses(
 ):
     from apps.ace.tasks import sync_hummingbird_affects
 
+    # resolve the parametrized status value through the (stub) enum
+    status = StubOsvStatus(status)
     if module_key:
         module = PsModuleFactory(name="hummingbird-1", bts_key=module_key)
         PsUpdateStreamFactory(name="hummingbird-1", ps_module=module)
@@ -3155,6 +3343,10 @@ def test_hummingbird_sync_no_labels_applied(
         "pkg:oci/python-openssl?repository_url=registry.redhat.io/python-openssl",
         sources=[container_src],
     )
+    ace_enabled.set_verdict(
+        "pkg:oci/python-openssl?repository_url=registry.redhat.io/python-openssl",
+        StubOsvStatus.NO_VERSION,
+    )
 
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier", mock_querier({"openssl": [no_version_result]})
@@ -3230,6 +3422,11 @@ def test_hummingbird_sync_still_applies_version_checking(
             purls=["pkg:rpm/redhat/openssl@3.0.10-1.hum1?arch=src"],
         ),
     ]
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.10-1.hum1?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.10",
+    )
 
     def _search(terms, **kwargs):
         qs = MagicMock()
@@ -3615,6 +3812,7 @@ def _catalog_hit(
     downstream_name=None,
     downstream_query="build_type:rpm",
     build_name=None,
+    sources=None,
 ):
     name = downstream_name or source_component
     return SimpleNamespace(
@@ -3626,6 +3824,7 @@ def _catalog_hit(
         source_component=source_component,
         downstream_name=name,
         downstream_query=downstream_query,
+        sources=sources,
     )
 
 
@@ -3821,8 +4020,25 @@ def test_sync_downstream_catalog_calls_porcelain(monkeypatch, ace_enabled):
         ),
     ]
     calls, querier = _patch_catalog(monkeypatch, hits)
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.9-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.9",
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/jbcs-httpd24-openssl@3.1.0-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.1.0",
+    )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    # Each hit must be handed to the engine under the component names that
+    # identify it on the row: the shared source component plus the entry's
+    # downstream package name.
+    components_seen = [e.component for e in ace_enabled.evaluators]
+    assert ["openssl"] in components_seen
+    assert ["openssl", "jbcs-httpd24-openssl"] in components_seen
 
     assert len(calls) == 1
     assert calls[0]["catalog"] == catalog
@@ -3834,7 +4050,7 @@ def test_sync_downstream_catalog_calls_porcelain(monkeypatch, ace_enabled):
     jbcs = flaw.affects.get(ps_component="jbcs-httpd24-openssl")
     assert jbcs.assist_meta["downstream_query"] == "build_type:rpm"
     assert jbcs.assist_meta["downstream_name"] == "jbcs-httpd24-openssl"
-    assert jbcs.assist_meta["osv_status"] == OsvStatus.NOT_AFFECTED.value
+    assert jbcs.assist_meta["osv_status"] == StubOsvStatus.NOT_AFFECTED.value
 
 
 def test_sync_downstream_catalog_skips_component_search(monkeypatch, ace_enabled):
@@ -3864,6 +4080,9 @@ def test_sync_downstream_catalog_skips_component_search(monkeypatch, ace_enabled
                 source_component="openssl",
             )
         ],
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7?arch=src", StubOsvStatus.AFFECTED, "3.0.7"
     )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
@@ -3938,7 +4157,7 @@ def test_sync_downstream_shared_source_component_uses_same_range(
         [
             _catalog_hit(
                 "rhel-9.8.z",
-                "pkg:golang/go.mongodb.org/mongo-driver@3.3.0",
+                "pkg:golang/go.mongodb.org/mongo-driver/v2@3.3.0",
                 source_component="mongo-driver",
                 downstream_name="go.mongodb.org/mongo-driver/v2",
                 downstream_query="ecosystem:golang",
@@ -3951,14 +4170,30 @@ def test_sync_downstream_shared_source_component_uses_same_range(
             ),
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:golang/go.mongodb.org/mongo-driver/v2@3.3.0",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.3.0",
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/golang-github-mongodb-mongo-driver@3.4.0-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.4.0",
+    )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    # Both downstream names identify the shared source component on their
+    # rows and must be handed to the engine as such.
+    components_seen = [e.component for e in ace_enabled.evaluators]
+    assert ["mongo-driver", "go.mongodb.org/mongo-driver/v2"] in components_seen
+    assert ["mongo-driver", "golang-github-mongodb-mongo-driver"] in components_seen
 
     assert stats["created"] == 2
     assert stats["marked_notaffected"] == 2
     for affect in flaw.affects.all():
         assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
-        assert affect.assist_meta["osv_status"] == OsvStatus.NOT_AFFECTED.value
+        assert affect.assist_meta["osv_status"] == StubOsvStatus.NOT_AFFECTED.value
 
 
 def test_sync_downstream_in_range_calls_auto_resolve(monkeypatch, ace_enabled):
@@ -4009,12 +4244,17 @@ def test_sync_downstream_in_range_calls_auto_resolve(monkeypatch, ace_enabled):
             )
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.7",
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
-    assert affect.assist_meta["osv_status"] == OsvStatus.NOT_AFFECTED.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.NOT_AFFECTED.value
     assert affect.assist_meta["range_source"] == "osv"
     assert affect.assist_meta["osv_version_checked"] == "3.0.7"
 
@@ -4066,13 +4306,16 @@ def test_sync_downstream_osv_short_seed_go_major(monkeypatch, ace_enabled):
             )
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:golang/github.com/go-chi/chi@v5.2.0", StubOsvStatus.AFFECTED, "5.2.0"
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
     assert affect.assist_meta["range_source"] == "osv"
-    assert affect.assist_meta["osv_status"] == OsvStatus.AFFECTED.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.AFFECTED.value
 
 
 def test_sync_downstream_cveorg_wins_over_sibling(monkeypatch, ace_enabled):
@@ -4136,6 +4379,11 @@ def test_sync_downstream_cveorg_wins_over_sibling(monkeypatch, ace_enabled):
             )
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4182,6 +4430,11 @@ def test_sync_downstream_sibling_when_no_upstream_ranges(monkeypatch, ace_enable
             )
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4193,7 +4446,11 @@ def test_sync_downstream_sibling_when_no_upstream_ranges(monkeypatch, ace_enable
 
 
 def test_sync_downstream_osv_no_version_does_not_fall_through(monkeypatch, ace_enabled):
-    """NO_VERSION from a usable OSV range stops before the sibling."""
+    """NO_VERSION from a usable OSV range stops before the sibling.
+
+    The hit is a container build that carries no version of the component at
+    all, so no comparable version can be selected.
+    """
     flaw = FlawFactory(
         components=["openssl"],
         workflow_name="DEFAULT",
@@ -4227,26 +4484,27 @@ def test_sync_downstream_osv_no_version_does_not_fall_through(monkeypatch, ace_e
             }
         ],
     )
-    monkeypatch.setattr(
-        "apps.ace.tasks._extract_version_from_result",
-        lambda *args, **kwargs: None,
-    )
     _patch_catalog(
         monkeypatch,
         [
             _catalog_hit(
                 "rhel-9.8.z",
-                "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+                "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
                 source_component="openssl",
+                build_name="openssl-container",
             )
         ],
+    )
+    ace_enabled.set_verdict(
+        "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
+        StubOsvStatus.NO_VERSION,
     )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NEW
-    assert affect.assist_meta["osv_status"] == OsvStatus.NO_VERSION.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.NO_VERSION.value
     assert affect.assist_meta["range_source"] == "osv"
     assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
 
@@ -4279,6 +4537,11 @@ def test_sync_downstream_out_of_range_notaffected(monkeypatch, ace_enabled):
             )
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.9-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.9",
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4289,7 +4552,7 @@ def test_sync_downstream_out_of_range_notaffected(monkeypatch, ace_enabled):
         affect.not_affected_justification
         == NotAffectedJustification.VULN_CODE_NOT_PRESENT
     )
-    assert affect.assist_meta["osv_status"] == OsvStatus.NOT_AFFECTED.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.NOT_AFFECTED.value
 
 
 def test_sync_downstream_versions_list_membership(monkeypatch, ace_enabled):
@@ -4329,6 +4592,8 @@ def test_sync_downstream_versions_list_membership(monkeypatch, ace_enabled):
             ),
         ],
     )
+    ace_enabled.set_candidates("pkg:npm/leftpad@1.2.3", [("1.2.3", "npm")])
+    ace_enabled.set_candidates("pkg:npm/leftpad@9.9.9", [("9.9.9", "npm")])
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4372,6 +4637,17 @@ def test_sync_downstream_versions_list_keeps_upstream_prerelease(
             )
         ],
     )
+    # Only the rpm build's own version is a candidate; the engine normalizes
+    # it to the upstream "1.0.0" (epoch/release stripped) while the sibling
+    # list keeps its dashed prerelease. The rpm mapping for the prerelease
+    # guards the ACE side: if the rpm override were wrongly applied to
+    # sibling versions too, "1.0.0-beta1" would collapse to "1.0.0", match,
+    # and flip the verdict to AFFECTED.
+    ace_enabled.set_candidates(
+        "pkg:rpm/redhat/leftpad@1.0.0-1.el9?arch=src", [("1.0.0-1.el9", "rpm")]
+    )
+    ace_enabled.set_extraction("1.0.0-1.el9", "rpm", "1.0.0")
+    ace_enabled.set_extraction("1.0.0-beta1", "rpm", "1.0.0")
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4431,15 +4707,24 @@ def test_sync_downstream_maven_keeps_pkg_info_ecosystem(monkeypatch, ace_enabled
             )
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:maven/com.fasterxml.jackson.core/jackson-core@1.2.3-4.el9",
+        StubOsvStatus.NOT_AFFECTED,
+        "1.2.3-4.el9",
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
     affect = flaw.affects.get()
-    # Empty-ecosystem heuristics would strip to 1.2.3 (AFFECTED / below fixed).
-    # Maven ecosystem keeps 1.2.3-4.el9, which is not below the fixed bound.
+    # The engine's checked version is recorded verbatim, and the comparison
+    # must run in the pkg_info ecosystem (maven), asserted below — not under
+    # empty-ecosystem RPM heuristics that would strip "1.2.3-4.el9".
     assert affect.assist_meta["osv_version_checked"] == "1.2.3-4.el9"
     assert affect.assist_meta["range_source"] == "osv"
     assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
+    # The range must be handed to the engine in the pkg_info ecosystem.
+    (evaluator,) = ace_enabled.evaluators
+    assert evaluator.ecosystems == "maven"
 
 
 def test_sync_downstream_combines_same_key_affected_wins(monkeypatch, ace_enabled):
@@ -4474,13 +4759,23 @@ def test_sync_downstream_combines_same_key_affected_wins(monkeypatch, ace_enable
             ),
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.9-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.9",
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
 
     assert stats["created"] == 1
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
-    assert affect.assist_meta["osv_status"] == OsvStatus.AFFECTED.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.AFFECTED.value
     assert affect.assist_meta["osv_version_checked"] == "3.0.7"
 
 
@@ -4517,6 +4812,16 @@ def test_sync_downstream_combines_same_key_reverse_order(monkeypatch, ace_enable
                 source_component="openssl",
             ),
         ],
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.9-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.9",
     )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
@@ -4559,6 +4864,16 @@ def test_sync_downstream_combines_same_key_all_out_of_range(monkeypatch, ace_ena
                 source_component="openssl",
             ),
         ],
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.9-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.9",
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.1.0-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.1.0",
     )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
@@ -4640,6 +4955,11 @@ def test_sync_downstream_chromium_keeps_legacy_fedora_all(
             ),
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4649,7 +4969,7 @@ def test_sync_downstream_chromium_keeps_legacy_fedora_all(
     assert chromium.assist_meta.get("workflow") == "chromium"
     assert "osv_status" not in chromium.assist_meta
     openssl = flaw.affects.get(ps_component="openssl")
-    assert openssl.assist_meta["osv_status"] == OsvStatus.AFFECTED.value
+    assert openssl.assist_meta["osv_status"] == StubOsvStatus.AFFECTED.value
 
 
 def test_sync_downstream_chromium_cvss_used_for_catalog_auto_resolve(
@@ -4712,6 +5032,11 @@ def test_sync_downstream_chromium_cvss_used_for_catalog_auto_resolve(
         ],
         enabled_impacts=("IMPORTANT", "MODERATE"),
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4719,44 +5044,6 @@ def test_sync_downstream_chromium_cvss_used_for_catalog_auto_resolve(
     assert openssl.affectedness == Affect.AffectAffectedness.AFFECTED
     assert high_cvss_at_catalog == [True]
     assert flaw.has_high_cvss_score
-
-
-def test_sync_downstream_rpm_epoch_stripped_for_range_check(monkeypatch, ace_enabled):
-    """RPM PURL epochs normalize for catalog range checks without rpmvercmp ranges."""
-    PsUpdateStreamFactory(name="rhel-9.8.z")
-    flaw = FlawFactory(
-        components=["openssl"],
-        workflow_name="DEFAULT",
-        workflow_state="TRIAGE",
-        impact=Impact.IMPORTANT,
-        aegis_meta=_downstream_meta(
-            [
-                {
-                    "name": "openssl",
-                    "build_type": "rpm",
-                    "source_component": "openssl",
-                }
-            ],
-            ranges=[_OPENSSL_RANGE],
-        ),
-    )
-    _patch_catalog(
-        monkeypatch,
-        [
-            _catalog_hit(
-                "rhel-9.8.z",
-                "pkg:rpm/redhat/openssl@1:3.0.7-1?arch=src",
-                source_component="openssl",
-            )
-        ],
-    )
-
-    sync_flaw_affects_from_newcli(str(flaw.uuid))
-
-    affect = flaw.affects.get()
-    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
-    assert affect.assist_meta["osv_status"] == OsvStatus.AFFECTED.value
-    assert affect.assist_meta["osv_version_checked"] == "3.0.7"
 
 
 def test_sync_downstream_empty_versions_list_manual_triage(monkeypatch, ace_enabled):
@@ -4794,7 +5081,7 @@ def test_sync_downstream_empty_versions_list_manual_triage(monkeypatch, ace_enab
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NEW
     assert affect.resolution == Affect.AffectResolution.NOVALUE
-    assert affect.assist_meta["osv_status"] == OsvStatus.NO_RANGE.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.NO_RANGE.value
     assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
 
 
@@ -4829,6 +5116,10 @@ def test_sync_downstream_versions_list_normalizes_v_prefix(monkeypatch, ace_enab
             )
         ],
     )
+    ace_enabled.set_candidates("pkg:npm/leftpad@v1.2.3", [("v1.2.3", "npm")])
+    # The engine normalizes the npm "v" prefix on both sides of the
+    # membership check.
+    ace_enabled.set_extraction("v1.2.3", "", "1.2.3")
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4836,6 +5127,199 @@ def test_sync_downstream_versions_list_normalizes_v_prefix(monkeypatch, ace_enab
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
     assert affect.assist_meta["osv_versions"] == ["v1.2.3"]
     assert affect.assist_meta["osv_version_checked"] == "1.2.3"
+
+
+@pytest.mark.parametrize(
+    ("sibling_version", "expected_status", "expected_version"),
+    [
+        ("1.0.0", "affected", "1.0.0"),
+        ("3.0.0", "not_affected", "2.0.0"),
+    ],
+)
+def test_catalog_hit_records_version_checked_against_sibling_list(
+    ace_enabled, sibling_version, expected_status, expected_version
+):
+    hit = _catalog_hit(
+        "rhel-9.8.z",
+        "pkg:npm/widget@2.0.0",
+        source_component="widget",
+        sources=[
+            SimpleNamespace(
+                dependencies=[
+                    SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+                ]
+            )
+        ],
+    )
+    # Candidates in the engine's order: the row's own versioned purl first,
+    # then the matching dependency copy.
+    ace_enabled.set_candidates(
+        "pkg:npm/widget@2.0.0", [("2.0.0", "npm"), ("1.0.0", "npm")]
+    )
+
+    status, _, _, meta = _catalog_hit_range_outcome(
+        hit, {"widget": {"versions": [sibling_version]}}
+    )
+
+    assert status.value == expected_status
+    assert meta["osv_version_checked"] == expected_version
+
+
+def test_sync_downstream_parent_build_purl_uses_embedded_dep_version(
+    monkeypatch, ace_enabled
+):
+    """
+    Downstream catalog ranging must use the bundled component's version from
+    sources[].dependencies[], never the parent build PURL's version
+    (OSIDB-5947).
+    """
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["widget"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "widget",
+                    "build_type": "rpm",
+                    "source_component": "widget",
+                }
+            ],
+            ranges=[
+                {
+                    "source_component": "widget",
+                    "ranges": [
+                        {
+                            "type": "ECOSYSTEM",
+                            "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                        }
+                    ],
+                }
+            ],
+        ),
+    )
+    dep = SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+                source_component="widget",
+                sources=[SimpleNamespace(dependencies=[dep])],
+            )
+        ],
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/parent@9.0.0-1?arch=src", StubOsvStatus.AFFECTED, "1.0.0"
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.AFFECTED.value
+    assert affect.assist_meta["range_source"] == "sibling"
+    assert affect.assist_meta["osv_version_checked"] == "1.0.0"
+
+
+def test_sync_downstream_versions_list_ignores_parent_build_version(
+    monkeypatch, ace_enabled
+):
+    """
+    The sibling versions list must be matched against the bundled
+    component's version, never the parent build PURL's version (OSIDB-5947).
+    """
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["widget"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "widget",
+                    "build_type": "rpm",
+                    "source_component": "widget",
+                }
+            ],
+            ranges=[{"source_component": "widget", "versions": ["1.0.0"]}],
+        ),
+    )
+    dep = SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+    parent_purl = "pkg:rpm/redhat/parent@9.0.0-1?arch=src"
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                parent_purl,
+                source_component="widget",
+                sources=[SimpleNamespace(dependencies=[dep])],
+            )
+        ],
+    )
+    # Only the bundled copy is a membership candidate; the parent build's
+    # own version never is (the engine's side of OSIDB-5947, covered by
+    # test_version_engine.py).
+    ace_enabled.set_candidates(parent_purl, [("1.0.0", "npm")])
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_versions"] == ["1.0.0"]
+    assert affect.assist_meta["osv_version_checked"] == "1.0.0"
+    assert ace_enabled.candidate_calls == [(parent_purl, ["widget"])]
+
+
+def test_sync_downstream_versions_list_parent_build_only_is_no_version(
+    monkeypatch, ace_enabled
+):
+    """
+    A catalog hit that is only a parent build of the component (carrying no
+    version of it) must yield NO_VERSION against a sibling versions list,
+    not a membership verdict from the parent build's version (OSIDB-5947).
+    """
+    flaw = FlawFactory(
+        components=["widget"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "widget",
+                    "build_type": "rpm",
+                    "source_component": "widget",
+                }
+            ],
+            ranges=[{"source_component": "widget", "versions": ["1.0.0"]}],
+        ),
+    )
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+                source_component="widget",
+                build_name="parent",
+            )
+        ],
+    )
+    # A parent build carrying no version of the component has no candidates.
+    ace_enabled.set_candidates("pkg:rpm/redhat/parent@9.0.0-1?arch=src", [])
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NEW
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.NO_VERSION.value
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
 
 
 def test_sync_downstream_missing_range_link_manual_triage(monkeypatch, ace_enabled):
@@ -4866,7 +5350,7 @@ def test_sync_downstream_missing_range_link_manual_triage(monkeypatch, ace_enabl
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NEW
     assert affect.resolution == Affect.AffectResolution.NOVALUE
-    assert affect.assist_meta["osv_status"] == OsvStatus.NO_MATCH.value
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.NO_MATCH.value
     assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
 
 
@@ -4916,6 +5400,9 @@ def test_sync_downstream_query_error_manual_triage(monkeypatch, ace_enabled):
             ),
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/curl@7.9.0?arch=src", StubOsvStatus.AFFECTED, "7.9.0"
+    )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -4955,6 +5442,9 @@ def test_sync_downstream_affected_unresolvable_stream_manual_triage(
                 source_component="openssl",
             )
         ],
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7?arch=src", StubOsvStatus.AFFECTED, "3.0.7"
     )
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
@@ -5000,6 +5490,9 @@ def test_sync_downstream_invalid_purl_skips_result_and_continues(
             ),
         ],
     )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7?arch=src", StubOsvStatus.AFFECTED, "3.0.7"
+    )
 
     stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
 
@@ -5043,8 +5536,14 @@ def test_sync_uses_only_latest_downstream_catalog(monkeypatch, ace_enabled):
             )
         ],
     )
+    # 3.0.7 is inside the fixed-at-3.0.9 sibling range, so the hit is
+    # AFFECTED; the verdict must be scripted so the test cannot pass while
+    # an unscripted comparison is swallowed by the catalog error handler.
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7?arch=src", StubOsvStatus.AFFECTED, "3.0.7"
+    )
 
-    sync_flaw_affects_from_newcli(str(flaw.uuid))
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
 
     assert calls[0]["catalog"] == [
         {
@@ -5053,6 +5552,10 @@ def test_sync_uses_only_latest_downstream_catalog(monkeypatch, ace_enabled):
             "source_component": "openssl",
         }
     ]
+    # The latest-catalog hit is ranged, not dropped by error handling.
+    assert stats["created"] == 1
+    affect = flaw.affects.get()
+    assert affect.assist_meta["osv_status"] == StubOsvStatus.AFFECTED.value
 
 
 def test_sync_downstream_leaves_existing_affect(monkeypatch, ace_enabled):
@@ -5081,6 +5584,11 @@ def test_sync_downstream_leaves_existing_affect(monkeypatch, ace_enabled):
         )
     ]
     _patch_catalog(monkeypatch, hits)
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.9-1.el9?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "3.0.9",
+    )
 
     first = sync_flaw_affects_from_newcli(str(flaw.uuid))
     second = sync_flaw_affects_from_newcli(str(flaw.uuid))
@@ -5155,6 +5663,9 @@ def test_sync_downstream_catalog_runs_chromium_handler(
                 source_component="openssl",
             )
         ],
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7?arch=src", StubOsvStatus.AFFECTED, "3.0.7"
     )
     chromium_calls = []
     real_handle = _handle_chromium

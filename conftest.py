@@ -14,6 +14,7 @@ from django.db.models.signals import (
 from dotenv import dotenv_values
 from rest_framework.test import APIClient
 
+from apps.ace.tasks import HAS_LIB_NEWTOPIA
 from apps.trackers.models import JiraBugIssuetype, JiraProjectFields
 from apps.workflows.signals import classification_changed
 from osidb.constants import OSIDB_API_VERSION
@@ -735,3 +736,32 @@ def embargoed_write_groups():
 def internal_write_groups():
     """Internal write ACL group."""
     return [uuid.UUID(acl) for acl in generate_acls(settings.INTERNAL_WRITE_GROUPS)]
+
+
+# ── Real lib_newtopia engine suite gate ──────────────────────────────────────
+#
+# The ACE tests that exercise the real version engine
+# (apps/ace/tests/test_version_engine.py, selected with ``-m real_newtopia``)
+# skip wherever lib_newtopia is not installed. A run that explicitly asks for
+# them with --ace-require-newtopia fails instead, so a missing installation
+# cannot pass unnoticed (see "Testing ACE with lib-newtopia" in
+# docs/developer/DEVELOP.md).
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--ace-require-newtopia",
+        action="store_true",
+        default=False,
+        help="fail instead of skipping the real lib_newtopia engine tests "
+        "(-m real_newtopia) when the package is not installed",
+    )
+
+
+def pytest_configure(config):
+    if config.getoption("ace_require_newtopia") and not HAS_LIB_NEWTOPIA:
+        raise pytest.UsageError(
+            "lib_newtopia (>= 1.2.0) is required by --ace-require-newtopia but is "
+            "not installed; see 'Testing ACE with lib-newtopia' in "
+            "docs/developer/DEVELOP.md"
+        )

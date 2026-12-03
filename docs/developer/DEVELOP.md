@@ -317,6 +317,56 @@ To run selected tests via testrunner:
 podman exec -it testrunner tox -e tests -- osidb/tests/test_endpoints.py::TestEndpoints::test_list_retrieve_multiple_flaws_by_cve_id
 ````
 
+### Testing ACE with lib-newtopia
+
+`lib_newtopia` is an internal package (see [apps/ace/README.md](../../apps/ace/README.md))
+that is not part of public CI or of the default testrunner image. The ACE test
+suite therefore runs without it: the ``ace_enabled`` fixture replaces the
+version comparison engine with the scripted doubles from
+``apps/ace/tests/version_stubs.py``, and the tests assert what ACE hands to the
+engine and what it does with the answer.
+
+The tests in ``apps/ace/tests/test_version_engine.py`` are the exception: they
+run the actual engine shipped in `lib-newtopia` (>= 1.2.0) and are skipped when
+the package is missing. To run them locally, install the package into the
+testrunner container and use the dedicated make target:
+
+```bash
+export PRODSEC_PYPI_INDEX_URL=...  # internal Nexus simple-index URL
+podman exec -it testrunner uv pip install \
+  --index "$PRODSEC_PYPI_INDEX_URL" 'lib-newtopia>=1.2.0'
+
+make testrunner.ace-version-engine
+```
+
+The make target selects the suite by its ``real_newtopia`` marker and passes
+``--ace-require-newtopia``, which makes the run fail (instead of skipping) when
+the library is missing, so a missing installation cannot pass unnoticed.
+
+Notes:
+
+* the install lives only in that container and must be repeated whenever the
+  container is recreated,
+* the library can also be installed into the `osidb-service` image at build
+  time via the ``PRODSEC_PYPI_INDEX_URL`` build argument (see
+  [apps/ace/README.md](../../apps/ace/README.md)) — that does not make it
+  available in `testrunner`,
+* the target first syncs the testrunner venv with ``uv sync --frozen --active
+  --inexact`` (installing anything missing without removing packages that are
+  not in ``uv.lock``, such as the manually installed `lib-newtopia`) and then
+  runs pytest directly — through tox it could not work, because every tox
+  environment starts with an exact ``uv sync --frozen`` that removes such
+  packages. The equivalent direct invocation is:
+
+```bash
+podman exec -it testrunner uv sync --frozen --active --inexact
+podman exec -it \
+  -e DJANGO_SETTINGS_MODULE=config.settings_local \
+  -e DJANGO_SECRET_KEY=local \
+  -e OSIDB_DEBUG=1 \
+  testrunner python -m pytest apps/ace/tests -m real_newtopia --ace-require-newtopia -rs
+```
+
 ### Stop local dev env
 
 
