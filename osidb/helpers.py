@@ -9,13 +9,17 @@ import logging.handlers
 import re
 import ssl
 import sys
+import time
 import warnings
+from datetime import timedelta
 from os import getenv
 from typing import Any, Callable, List, Type, Union, cast
 
 from celery._state import get_current_task
 from django.conf import settings
-from django.db import models
+from django.db import connection, models, transaction
+from django.db.models import Exists, OuterRef, Q
+from django.db.models.functions import Now
 from django.utils.timezone import datetime, make_aware
 from django_deprecate_fields import DeprecatedField, logger
 from requests.exceptions import JSONDecodeError
@@ -31,6 +35,62 @@ from osidb.core import (
 from osidb.validators import CVE_RE_STR, restrict_regex
 
 from .exceptions import OSIDBException
+
+
+def compact_change_events(
+    *, batch_size=1000, history_days=0, max_batches=1000, seconds=60
+):
+    """Bounded head-preserving compaction on the application connection.
+
+    Call through the scheduled task or CLI, whose bypass_rls decorator supplies
+    ALL_GROUPS so hidden parents cannot look like orphans. Each batch commits
+    independently; no SQL role elevation or stored pruning function is used.
+    """
+    # Models import helpers during startup; keep this dependency lazy.
+    from osidb.models import Flaw, FlawChangeEvent
+
+    if connection.in_atomic_block:
+        raise ValueError("Compaction requires top-level, short batch transactions")
+    if not 1 <= batch_size <= 5000 or not 0 <= history_days <= 36500:
+        raise ValueError("Invalid batch size/history retention")
+    if not 1 <= max_batches <= 10000 or not 0 < seconds <= 3600:
+        raise ValueError("Invalid compaction run budget")
+    started = time.monotonic()
+    after_id = deleted = batches = 0
+    exhausted = False
+    newer = FlawChangeEvent.objects.filter(flaw_id=OuterRef("flaw_id")).filter(
+        Q(updated_dt__gt=OuterRef("updated_dt"))
+        | Q(updated_dt=OuterRef("updated_dt"), id__gt=OuterRef("id"))
+    )
+    eligible = Q(Exists(newer))
+    if history_days:
+        eligible &= Q(updated_dt__lt=Now() - timedelta(days=history_days))
+    eligible |= Q(~Exists(Flaw.objects.filter(uuid=OuterRef("flaw_id"))))
+    while batches < max_batches and time.monotonic() - started < seconds:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout='1s'")
+            cursor.execute("SET LOCAL statement_timeout='10s'")
+            ids = list(
+                FlawChangeEvent.objects.filter(eligible, id__gt=after_id)
+                .order_by("id")
+                .select_for_update(skip_locked=True)
+                .values_list("id", flat=True)[:batch_size]
+            )
+            count, _ = FlawChangeEvent.objects.filter(pk__in=ids).delete()
+            if ids:
+                after_id = ids[-1]
+        batches += 1
+        deleted += count
+        if not count:
+            exhausted = True
+            break
+    return {
+        "deleted": deleted,
+        "batches": batches,
+        "seconds": time.monotonic() - started,
+        "exhausted_snapshot": exhausted,
+        "history_days": history_days,
+    }
 
 
 def cve_id_comparator(cve_id: str) -> tuple[int, int]:
