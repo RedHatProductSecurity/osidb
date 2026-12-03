@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Add team field to affects based on ps_product (OSIDB-5930)
 - Issue links between OSIM Tasks and associated Trackers (OSIDB-5860)
+- sync BU label owners to the related OSIM task Contributors (OSIDB-5711)
 
 ### Changed
 - ACE moves Chromium CVEs to manual triage (OSIDB-5873)
