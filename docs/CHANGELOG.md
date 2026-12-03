@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Set a sane default for idle_session_timeout on the database (OSIDB-4650)
 - ACE treats REVIEW workflow similar to DEFAULT workflow (OSIDB-5890)
 - Trackers reject linked Affects with components different from Tracker's (OSIDB-5907)
+- Update PURL for openshift-golang-builder and remove OSSM-2 EOL stream in go_stdlib special workflow (OSIDB-5867)
 
 ### Fixed
 - Remove an N+1 query over alerts when serializing the children of a flaw
