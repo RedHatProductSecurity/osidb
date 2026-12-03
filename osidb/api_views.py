@@ -1868,6 +1868,7 @@ class AffectView(
                             acl_updates, ["acl_read", "acl_write", "updated_dt"]
                         )
                     ProductFamilyLabel.update_relevance(flaw)
+                    BULabel.sync_for_flaw(flaw)
                     if increasing_trackers:
                         Tracker.objects.filter(uuid__in=increasing_trackers).update(
                             last_impact_increase_dt=timezone.now()

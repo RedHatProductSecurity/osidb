@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add team field to affects based on ps_product (OSIDB-5930)
 - Issue links between OSIM Tasks and associated Trackers (OSIDB-5860)
 
+### Fixed
+- BU labels not resynced when affects are updated via bulk PUT endpoint (OSIDB-5955)
+
 ### Changed
 - ACE moves Chromium CVEs to manual triage (OSIDB-5873)
 - BU label of an AFFECTED:DELEGATED affect is DONE only once a tracker is filed (OSIDB-5943)
