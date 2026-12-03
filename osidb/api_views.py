@@ -82,6 +82,7 @@ from osidb.models import (
     BULabel,
     CollaboratorLabelDefinition,
     Flaw,
+    FlawChangeEvent,
     FlawLabel,
     ProductFamilyLabel,
     ProductFamilyLabelDefinition,
@@ -99,6 +100,7 @@ from osidb.models.audit_history import (
 from osidb.models.audit_history import (
     pgh_diff as build_pgh_diff,
 )
+from osidb.models.flaw.change_event import FlawWatermarkSettings
 from osidb.models.flaw.comment import FlawComment
 from osidb.models.flaw.cvss import FlawCVSS
 from osidb.sync_manager import SyncManager
@@ -1083,13 +1085,25 @@ class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
         """
         id_type = request.query_params.get("id_type", "uuid")
 
+        if FlawWatermarkSettings().use_flaw_watermark:
+            # Read the pairs straight from the change events: the latest event
+            # per Flaw carries its UUID and then-current CVE ID, so no Flaw
+            # join is needed. The event table is deliberately not ACL-scoped
+            # as it only exposes identifiers and change timestamps, never
+            # content, and it is not protected by row-level security.
+            roots = FlawChangeEvent.objects.latest_per_flaw()
+            uuid_field, time_field = "flaw_id", "updated_dt"
+        else:
+            roots = Flaw.objects.all()
+            uuid_field, time_field = "uuid", "local_updated_dt"
+
         # Default to using UUID unless CVE ID is requested
         if id_type == "cve_id":
-            queryset = Flaw.objects.exclude(cve_id__isnull=True).values_list(
-                "cve_id", "local_updated_dt"
+            queryset = roots.exclude(cve_id__isnull=True).values_list(
+                "cve_id", time_field
             )
         else:
-            queryset = Flaw.objects.values_list("uuid", "local_updated_dt")
+            queryset = roots.values_list(uuid_field, time_field)
 
         return Response({"results": queryset})
 
