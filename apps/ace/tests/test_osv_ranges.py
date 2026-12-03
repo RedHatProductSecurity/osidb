@@ -7,6 +7,7 @@ from apps.ace.osv_ranges import (
     match_component_to_upstream,
     osv_entry_to_package_info,
 )
+from apps.ace.tasks import HAS_LIB_NEWTOPIA
 
 pytestmark = pytest.mark.unit
 
@@ -443,6 +444,9 @@ def test_match_merges_disjoint_entries():
     assert "||" in range_str
 
 
+@pytest.mark.skipif(
+    not HAS_LIB_NEWTOPIA, reason="lib_newtopia (>= 1.2.0) not installed"
+)
 def test_match_disjoint_version_outside_all_ranges():
     """
     A version outside all disjoint ranges must be NOT_AFFECTED.
@@ -450,7 +454,7 @@ def test_match_disjoint_version_outside_all_ranges():
     jackson-core 2.21.4 is above the fix for the second range (2.21.1)
     and below the third range's start (3.0.0) → not affected.
     """
-    from apps.ace.version import (
+    from lib_newtopia.version import (
         OsvStatus,
         determine_status,
         parse_version_range_or,
@@ -520,12 +524,15 @@ def test_entry_introduced_only_no_fix():
     assert info.affected_range() == ">= 2.15.0"
 
 
+@pytest.mark.skipif(
+    not HAS_LIB_NEWTOPIA, reason="lib_newtopia (>= 1.2.0) not installed"
+)
 def test_match_merges_introduced_only_entry():
     """
     When merging multiple matching entries, an entry with only 'introduced'
     (no fix released) must be included in the merged range groups.
     """
-    from apps.ace.version import (
+    from lib_newtopia.version import (
         OsvStatus,
         determine_status,
         parse_version_range_or,
@@ -592,13 +599,16 @@ def test_unbounded_range_group_not_filtered():
     assert info.affected_range() == ">= 0"
 
 
+@pytest.mark.skipif(
+    not HAS_LIB_NEWTOPIA, reason="lib_newtopia (>= 1.2.0) not installed"
+)
 def test_merge_unbounded_with_bounded_range():
     """
     When merging an unbounded entry (introduced=0, no fix) with a bounded
     entry, versions below the bounded interval must still be AFFECTED
     because the unbounded range covers all versions.
     """
-    from apps.ace.version import (
+    from lib_newtopia.version import (
         OsvStatus,
         determine_status,
         parse_version_range_or,
