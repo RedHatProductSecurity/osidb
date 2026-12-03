@@ -2004,6 +2004,9 @@ def test_handle_go_stdlib_phase4_creates_builder_affects(
 
     _handle_go_stdlib(flaw, "net/http", ["hummingbird-1"], [])
 
+    # Rerunning the workflow must not create duplicate builder affects
+    _handle_go_stdlib(flaw, "net/http", ["hummingbird-1"], [])
+
     builder_affects = flaw.affects.filter(
         ps_component="rh-osbs/openshift-golang-builder"
     )
