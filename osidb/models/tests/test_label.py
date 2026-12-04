@@ -860,6 +860,30 @@ class TestBULabel:
         assert labels.first().name == team
         assert labels.first().state == BULabel.State.NEW
 
+    @pytest.mark.enable_signals
+    def test_bulk_put_affects_syncs_bu_label(
+        self, auth_client, test_api_v2_uri, bugzilla_token, jira_token
+    ):
+        """BU label moves to DONE after the affect is resolved via bulk PUT"""
+        flaw = FlawFactory(embargoed=False)
+        affect = self._make_affect(flaw, self._make_stream("team-a"))
+        label = BULabel.objects.get(flaw=flaw, name="team-a")
+        assert label.state == BULabel.State.NEW
+        client = auth_client()
+        payload = client.get(f"{test_api_v2_uri}/affects/{affect.uuid}").json()
+        payload["affectedness"] = "AFFECTED"
+        payload["resolution"] = "WONTFIX"
+        response = client.put(
+            f"{test_api_v2_uri}/affects/bulk",
+            [payload],
+            format="json",
+            HTTP_BUGZILLA_API_KEY=bugzilla_token,
+            HTTP_JIRA_API_KEY=jira_token,
+        )
+        assert response.status_code == 200, response.json()
+        label.refresh_from_db()
+        assert label.state == BULabel.State.DONE
+
 
 class TestLabelDefinitions:
     """Tests for label definition registry models"""
