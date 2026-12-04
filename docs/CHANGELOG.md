@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ACE treats REVIEW workflow similar to DEFAULT workflow (OSIDB-5890)
 - Update PURL for openshift-golang-builder and remove OSSM-2 EOL stream in go_stdlib special workflow (OSIDB-5867)
 - When a Jira task is unembargoed its Security Level is cleared (OSIDB-5858)
+- Collect and use CVE.org affected version ranges when cve.dev is missing range metadata (OSIDB-5632)
 
 ### Fixed
 - Remove an N+1 query over alerts when serializing the children of a flaw

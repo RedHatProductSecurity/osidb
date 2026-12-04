@@ -121,3 +121,20 @@ def test_determine_unknown_no_constraints():
 def test_determine_unknown_no_version():
     constraints = parse_version_range_or("< 3.0.9", "nuget")
     assert determine_status("", constraints) == OsvStatus.UNKNOWN
+
+
+def test_determine_outside_range_uses_cve_default_status():
+    constraints = parse_version_range_or("< 3.0.9", "nuget")
+    assert determine_status("3.5.6", constraints) == OsvStatus.NOT_AFFECTED
+    assert (
+        determine_status("3.5.6", constraints, cve_default_status=OsvStatus.AFFECTED)
+        == OsvStatus.AFFECTED
+    )
+    assert (
+        determine_status("3.5.6", constraints, cve_default_status=OsvStatus.UNKNOWN)
+        == OsvStatus.UNKNOWN
+    )
+    assert (
+        determine_status("3.0.7", constraints, cve_default_status=OsvStatus.UNKNOWN)
+        == OsvStatus.AFFECTED
+    )
