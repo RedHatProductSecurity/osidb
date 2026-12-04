@@ -784,11 +784,15 @@ def version_in_range(
 def determine_status(
     version: str,
     constraints: list[VersionConstraint] | list[list[VersionConstraint]],
+    *,
+    cve_default_status: OsvStatus | None = None,
 ) -> OsvStatus:
     """
     Determine affectedness status for a single version string.
 
     Accepts both single AND group and OR groups (list of lists).
+
+    ``cve_default_status`` applies only when the version is outside the range.
 
     Returns:
         OsvStatus.AFFECTED     — version falls within the vulnerable range
@@ -799,4 +803,8 @@ def determine_status(
     result = version_in_range(version, constraints)
     if result is None:
         return OsvStatus.UNKNOWN
-    return OsvStatus.AFFECTED if result else OsvStatus.NOT_AFFECTED
+    if result:
+        return OsvStatus.AFFECTED
+    if cve_default_status is None:
+        return OsvStatus.NOT_AFFECTED
+    return cve_default_status

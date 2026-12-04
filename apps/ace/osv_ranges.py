@@ -1,7 +1,7 @@
 """
 osv_ranges.py — Match Flaw components to OSV upstream version ranges.
 
-Adapts the OsvPackageInfo / _extract_osv_packages logic from vulncli/intake.py
+Adapts the PackageInfo / _extract_osv_packages logic from vulncli/intake.py
 to work directly on the upstream_purls list stored in UpstreamData (no HTTP
 fetch needed — the data is already present in the database).
 
@@ -17,12 +17,20 @@ from dataclasses import dataclass
 from packageurl import PackageURL
 
 from apps.ace.constants import OSV_ECOSYSTEM_MAP
+from apps.ace.version import OsvStatus
 
 log = logging.getLogger(__name__)
 
 # Only SEMVER and ECOSYSTEM range types yield meaningful version bounds.
 # GIT ranges (commit hashes) are skipped — version comparison is not possible.
 _RANGE_TYPES = {"semver", "ecosystem"}
+
+# CVE.org defaultStatus values. Anything else, including a blank field, is unknown.
+_CVE_DEFAULT_STATUS = {
+    "affected": OsvStatus.AFFECTED,
+    "unaffected": OsvStatus.NOT_AFFECTED,
+    "unknown": OsvStatus.UNKNOWN,
+}
 
 
 @dataclass
@@ -57,7 +65,7 @@ class _RangeGroup:
 
 
 @dataclass
-class OsvPackageInfo:
+class PackageInfo:
     """Package info extracted from one or more OSV upstream_purls records.
 
     Supports multiple disjoint version ranges (e.g. jackson-core has ranges
@@ -73,6 +81,8 @@ class OsvPackageInfo:
     fixed: str  # "" means "no fix yet / unknown"
     last_affected: str  # alternative to fixed (inclusive upper bound)
     range_groups: list[_RangeGroup] | None = None
+    # A CVE.org value is the status of versions outside the listed intervals.
+    cve_default_status: OsvStatus | None = None
 
     def affected_range(self) -> str | None:
         """
@@ -102,9 +112,19 @@ class OsvPackageInfo:
         ).to_expr()
 
 
-def osv_entry_to_package_info(entry: dict) -> OsvPackageInfo:
+def _cve_default_status(entry: dict) -> OsvStatus:
+    """Status of versions the CVE record does not list as affected."""
+    return _CVE_DEFAULT_STATUS.get(
+        entry.get("cve_default_status") or "", OsvStatus.UNKNOWN
+    )
+
+
+def entry_to_package_info(entry: dict) -> PackageInfo:
     """
-    Convert one upstream_purls dict entry to an OsvPackageInfo.
+    Convert one upstream_purls dict entry to a PackageInfo.
+
+    A stored ``cve_default_status`` is the status of versions outside the
+    listed intervals. An empty value is unknown. OSV entries omit the key.
 
     upstream_purls entries are produced by the OSV collector
     (collectors/osv/collectors.py::get_upstream_purls) and have the shape:
@@ -175,7 +195,7 @@ def osv_entry_to_package_info(entry: dict) -> OsvPackageInfo:
     # Legacy single-range fields from the first group (backward compat)
     first = range_groups[0] if range_groups else _RangeGroup("", "", "")
 
-    return OsvPackageInfo(
+    return PackageInfo(
         name=entry.get("name", ""),
         ecosystem=ecosystem,
         purl=entry.get("purl", ""),
@@ -183,6 +203,9 @@ def osv_entry_to_package_info(entry: dict) -> OsvPackageInfo:
         fixed=first.fixed,
         last_affected=first.last_affected,
         range_groups=range_groups or None,
+        cve_default_status=(
+            _cve_default_status(entry) if "cve_default_status" in entry else None
+        ),
     )
 
 
@@ -377,23 +400,33 @@ def _entry_matches(
     return False
 
 
+def _entry_ecosystem_matches(parsed_purl, ecosystem: str) -> bool:
+    """True when the PURL type is ``ecosystem``.
+
+    An empty ecosystem accepts every entry. An entry with no PURL has no
+    package type to compare.
+    """
+    if not ecosystem:
+        return True
+    return bool(parsed_purl) and parsed_purl.type == ecosystem
+
+
 def match_component_to_upstream(
     component: str,
     upstream_purls: list[dict],
     ecosystem: str = "",
     *,
     fuzzy: bool = False,
-) -> OsvPackageInfo | None:
+) -> PackageInfo | None:
     """
     Find upstream_purls entries whose package name matches ``component``.
 
     When multiple entries match (e.g. disjoint version ranges for the same
     component across different ``affected[]`` blocks), their ranges are merged
-    into a single ``OsvPackageInfo`` with OR-group support.
+    into a single ``PackageInfo`` with OR-group support.
 
-    When ``ecosystem`` is provided, only entries whose PURL type matches the
-    ecosystem are considered. This prevents selecting the wrong OSV range when
-    the same component exists in multiple ecosystems.
+    When ``ecosystem`` is provided, only entries whose PURL type matches it
+    are considered. An entry with no PURL is skipped.
 
     Matching is case-insensitive. With ``fuzzy=False`` (default, used by the
     component and Hummingbird paths) only exact ``entry["name"]`` or PURL
@@ -402,13 +435,15 @@ def match_component_to_upstream(
       2. ``entry["product"]`` (exact CVE.org product alias)
       3. PURL ``name`` / ``namespace/name`` via PackageURL
 
-    Returns a merged OsvPackageInfo, or None if no entry matches.
+    Returns a merged PackageInfo, or None if no entry matches.
     """
     needle = component.strip().lower()
     if not needle:
         return None
 
-    matches: list[OsvPackageInfo] = []
+    named: list[PackageInfo] = []
+    aliased: list[PackageInfo] = []
+    purled: list[PackageInfo] = []
 
     for entry in upstream_purls or []:
         purl_str = entry.get("purl") or ""
@@ -420,9 +455,34 @@ def match_component_to_upstream(
                 log.debug("Skipping malformed upstream PURL %r", purl_str)
                 continue
 
-        if _entry_matches(needle, entry, parsed_purl, ecosystem, fuzzy=fuzzy):
-            matches.append(osv_entry_to_package_info(entry))
+        # PURL type only. _entry_matches maps a free-form ecosystem such as
+        # "Linux" through OSV_ECOSYSTEM_MAP, so that check stays disabled.
+        if not _entry_ecosystem_matches(parsed_purl, ecosystem):
+            continue
+        info = entry_to_package_info(entry)
+        name_only = {
+            "name": entry.get("name"),
+            "ecosystem": entry.get("ecosystem"),
+            "purl": entry.get("purl"),
+            "product": "",
+        }
+        if _entry_matches(needle, name_only, None, "", fuzzy=fuzzy):
+            named.append(info)
+            continue
+        product = (entry.get("product") or "").strip().lower()
+        if fuzzy and product == needle:
+            aliased.append(info)
+            continue
+        purl_only = {
+            "name": "",
+            "product": "",
+            "ecosystem": entry.get("ecosystem"),
+            "purl": entry.get("purl"),
+        }
+        if _entry_matches(needle, purl_only, parsed_purl, "", fuzzy=fuzzy):
+            purled.append(info)
 
+    matches = named or aliased or purled
     if not matches:
         return None
 
@@ -436,7 +496,7 @@ def match_component_to_upstream(
     if len(matches) == 1:
         return matches[0]
 
-    # Merge ranges from all matching entries into a single OsvPackageInfo.
+    # Merge ranges from all matching entries into a single PackageInfo.
     # Every entry contributes its range_groups (or a single-range fallback).
     # Introduced-only entries (no fix yet) are included — they represent
     # open-ended "still vulnerable" intervals.
@@ -455,7 +515,8 @@ def match_component_to_upstream(
 
     # Derive legacy fields from the first collected group
     first_group = all_groups[0] if all_groups else _RangeGroup("", "", "")
-    return OsvPackageInfo(
+    statuses = {info.cve_default_status for info in matches}
+    return PackageInfo(
         name=first.name,
         ecosystem=first.ecosystem,
         purl=first.purl,
@@ -463,4 +524,7 @@ def match_component_to_upstream(
         fixed=first_group.fixed,
         last_affected=first_group.last_affected,
         range_groups=all_groups or None,
+        cve_default_status=(
+            statuses.pop() if len(statuses) == 1 else OsvStatus.UNKNOWN
+        ),
     )
