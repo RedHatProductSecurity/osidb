@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from apps.ace.tasks import HAS_LIB_NEWTOPIA
 from osidb.tests.factories import PsUpdateStreamFactory
 
 
@@ -118,7 +119,14 @@ def mock_querier():
 
 @pytest.fixture
 def ace_enabled(monkeypatch):
-    """Patch HAS_LIB_NEWTOPIA=True so the task does not short-circuit."""
+    """Patch HAS_LIB_NEWTOPIA=True so the task does not short-circuit.
+
+    The ranging helpers compare versions with functions imported from
+    lib_newtopia (>= 1.2.0). When the library is not installed those tests
+    cannot run the task, so they are skipped.
+    """
+    if not HAS_LIB_NEWTOPIA:
+        pytest.skip("lib_newtopia (>= 1.2.0) not installed")
     monkeypatch.setattr("apps.ace.tasks.HAS_LIB_NEWTOPIA", True)
     monkeypatch.setattr(
         "apps.ace.tasks._is_strict_package", lambda *_args, **_kwargs: True

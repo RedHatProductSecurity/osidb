@@ -1,9 +1,11 @@
 """Tests for apps.ace.tasks.
 
 lib_newtopia is an optional dependency that may not be installed in the test
-environment. All tests use the ``ace_enabled`` fixture to patch
-``HAS_LIB_NEWTOPIA=True`` and monkeypatch ``NewtopiaQuerier`` directly so that
-the real network-calling library is never invoked.
+environment. Tests that exercise the task flow use the ``ace_enabled`` fixture,
+which patches ``HAS_LIB_NEWTOPIA=True`` and monkeypatches ``NewtopiaQuerier``
+directly so that the real network-calling library is never invoked; the fixture
+skips those tests when lib_newtopia is not installed. Tests of purely local
+logic (pre-filters, component resolution, ecosystem extraction) run everywhere.
 """
 
 import json
@@ -24,12 +26,12 @@ from apps.ace.tasks import (
     PreFilterAction,
     SpecialWorkflow,
     _aegis_ecosystems,
+    _catalog_hit_range_outcome,
     _is_go_stdlib_component,
     _pre_filter_component,
     _resolve_component,
     sync_flaw_affects_from_newcli,
 )
-from apps.ace.version import OsvStatus
 from osidb.models import Flaw, Impact
 from osidb.models.affect import Affect, NotAffectedJustification
 from osidb.models.flaw.label import WorkflowLabel
@@ -39,6 +41,12 @@ from osidb.tests.factories import (
     PsUpdateStreamFactory,
     UpstreamDataFactory,
 )
+
+try:
+    from lib_newtopia.version import OsvStatus
+except ImportError:
+    # lib_newtopia is optional; tests that need it are skipped via ace_enabled
+    OsvStatus = None
 
 pytestmark = pytest.mark.unit
 
@@ -512,7 +520,7 @@ def test_sync_no_range_requires_manual_triage(
 
 @pytest.mark.parametrize(
     "osv_status",
-    [OsvStatus.NO_MATCH, OsvStatus.NO_RANGE, OsvStatus.UNKNOWN],
+    ["no_match", "no_range", "unknown"],
 )
 def test_sync_unresolved_osv_status_requires_manual_triage(
     monkeypatch,
@@ -522,6 +530,8 @@ def test_sync_unresolved_osv_status_requires_manual_triage(
     upstream_purls_mistune_pypi,
     osv_status,
 ):
+    # resolve the parametrized OsvStatus value lazily as lib_newtopia is optional
+    osv_status = OsvStatus(osv_status)
     flaw = FlawFactory(
         components=["mistune"], workflow_name="DEFAULT", workflow_state="TRIAGE"
     )
@@ -599,7 +609,7 @@ def test_sync_assist_meta_includes_osv_fields(
     affect = flaw.affects.get()
     meta = affect.assist_meta
     assert meta["osv_range_used"] == "< 3.0.9"
-    assert meta["osv_version_checked"] == "3.5.1-7.el9_7"
+    assert meta["osv_version_checked"] == "3.5.1"
     assert meta["osv_status"] == "not_affected"
 
 
@@ -668,7 +678,7 @@ def test_sync_container_purl_extracts_dep_version(
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
     assert affect.assist_meta["osv_status"] == "not_affected"
-    assert affect.assist_meta["osv_version_checked"] == "3.5.1-7.el9_7"
+    assert affect.assist_meta["osv_version_checked"] == "3.5.1"
 
 
 def test_sync_container_purl_dep_version_in_range_affected(
@@ -734,7 +744,7 @@ def test_sync_build_nvr_fallback_version_extraction(
     assert stats["marked_notaffected"] == 1
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
-    assert affect.assist_meta["osv_version_checked"] == "3.5.1-7.el9_7"
+    assert affect.assist_meta["osv_version_checked"] == "3.5.1"
 
 
 def test_sync_no_version_creates_new_affect(
@@ -830,6 +840,161 @@ def test_sync_unrelated_build_nvr_returns_no_version(
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NEW
     assert affect.assist_meta["osv_status"] == "no_version"
+
+
+def test_sync_parent_build_purl_ranges_by_bundled_component_version(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    """
+    A build-level PURL that merely bundles the queried component must be
+    ranged by the component's own version from sources[].dependencies[],
+    never by the parent build's PURL version (OSIDB-5947).
+    """
+    PsUpdateStreamFactory(name="hummingbird-1")
+    flaw = FlawFactory(
+        components=["widget"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(
+        flaw=flaw,
+        upstream_purls=[
+            {
+                "purl": "pkg:npm/widget",
+                "name": "widget",
+                "ecosystem": "npm",
+                "ranges": [
+                    {
+                        "type": "SEMVER",
+                        "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                    }
+                ],
+                "versions": [],
+            }
+        ],
+    )
+
+    dep = SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+    src = SimpleNamespace(dependencies=[dep])
+    results = [
+        result(
+            "hummingbird-1",
+            "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+            sources=[src],
+        ),
+    ]
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"widget": results})
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 0
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == "affected"
+    assert affect.assist_meta["osv_version_checked"] == "1.0.0"
+
+
+def test_sync_parent_build_purl_without_component_version_is_no_version(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    """
+    A parent build that bundles the component but carries no version of it
+    must yield NO_VERSION — never a range verdict computed from the parent
+    build's own PURL version (OSIDB-5947).
+    """
+    flaw = FlawFactory(
+        components=["widget"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(
+        flaw=flaw,
+        upstream_purls=[
+            {
+                "purl": "pkg:npm/widget",
+                "name": "widget",
+                "ecosystem": "npm",
+                "ranges": [
+                    {
+                        "type": "SEMVER",
+                        "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                    }
+                ],
+                "versions": [],
+            }
+        ],
+    )
+
+    results = [
+        result(
+            "hummingbird-1",
+            "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+            build_nvr="parent-9.0.0-1",
+            build_name="parent",
+        ),
+    ]
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"widget": results})
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 0
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NEW
+    assert affect.assist_meta["osv_status"] == "no_version"
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
+
+
+def test_sync_multiple_embedded_copies_any_in_range_affected(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    """
+    A build embedding several copies of the component is affected when any
+    copy is in range — a known-fixed copy must not mask a vulnerable one
+    (OSIDB-5947).
+    """
+    PsUpdateStreamFactory(name="hummingbird-1")
+    flaw = FlawFactory(
+        components=["widget"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(
+        flaw=flaw,
+        upstream_purls=[
+            {
+                "purl": "pkg:npm/widget",
+                "name": "widget",
+                "ecosystem": "npm",
+                "ranges": [
+                    {
+                        "type": "SEMVER",
+                        "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                    }
+                ],
+                "versions": [],
+            }
+        ],
+    )
+
+    fixed_dep = SimpleNamespace(version="2.5.0", name="widget", ecosystem="npm")
+    vulnerable_dep = SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+    src = SimpleNamespace(dependencies=[fixed_dep, vulnerable_dep])
+    results = [
+        result(
+            "hummingbird-1",
+            "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+            sources=[src],
+        ),
+    ]
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"widget": results})
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 0
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == "affected"
+    assert affect.assist_meta["osv_version_checked"] == "1.0.0"
 
 
 # ── Ecosystem scoping tests ────────────────────────────────────────────────────
@@ -2998,11 +3163,11 @@ def test_hummingbird_sync_resolves_without_osv_match(
 @pytest.mark.parametrize(
     "status",
     [
-        OsvStatus.AFFECTED,
-        OsvStatus.NO_MATCH,
-        OsvStatus.NO_RANGE,
-        OsvStatus.NO_VERSION,
-        OsvStatus.UNKNOWN,
+        "affected",
+        "no_match",
+        "no_range",
+        "no_version",
+        "unknown",
     ],
 )
 @pytest.mark.parametrize("module_key", ["HUM", "OTHER", None])
@@ -3011,6 +3176,8 @@ def test_hummingbird_sync_resolves_other_non_negative_osv_statuses(
 ):
     from apps.ace.tasks import sync_hummingbird_affects
 
+    # resolve the parametrized OsvStatus value lazily as lib_newtopia is optional
+    status = OsvStatus(status)
     if module_key:
         module = PsModuleFactory(name="hummingbird-1", bts_key=module_key)
         PsUpdateStreamFactory(name="hummingbird-1", ps_module=module)
@@ -3615,6 +3782,7 @@ def _catalog_hit(
     downstream_name=None,
     downstream_query="build_type:rpm",
     build_name=None,
+    sources=None,
 ):
     name = downstream_name or source_component
     return SimpleNamespace(
@@ -3626,6 +3794,7 @@ def _catalog_hit(
         source_component=source_component,
         downstream_name=name,
         downstream_query=downstream_query,
+        sources=sources,
     )
 
 
@@ -3938,7 +4107,7 @@ def test_sync_downstream_shared_source_component_uses_same_range(
         [
             _catalog_hit(
                 "rhel-9.8.z",
-                "pkg:golang/go.mongodb.org/mongo-driver@3.3.0",
+                "pkg:golang/go.mongodb.org/mongo-driver/v2@3.3.0",
                 source_component="mongo-driver",
                 downstream_name="go.mongodb.org/mongo-driver/v2",
                 downstream_query="ecosystem:golang",
@@ -4193,7 +4362,11 @@ def test_sync_downstream_sibling_when_no_upstream_ranges(monkeypatch, ace_enable
 
 
 def test_sync_downstream_osv_no_version_does_not_fall_through(monkeypatch, ace_enabled):
-    """NO_VERSION from a usable OSV range stops before the sibling."""
+    """NO_VERSION from a usable OSV range stops before the sibling.
+
+    The hit is a container build that carries no version of the component at
+    all, so no comparable version can be selected.
+    """
     flaw = FlawFactory(
         components=["openssl"],
         workflow_name="DEFAULT",
@@ -4227,17 +4400,14 @@ def test_sync_downstream_osv_no_version_does_not_fall_through(monkeypatch, ace_e
             }
         ],
     )
-    monkeypatch.setattr(
-        "apps.ace.tasks._extract_version_from_result",
-        lambda *args, **kwargs: None,
-    )
     _patch_catalog(
         monkeypatch,
         [
             _catalog_hit(
                 "rhel-9.8.z",
-                "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+                "pkg:oci/openssl-container?repository_url=registry.redhat.io/openssl",
                 source_component="openssl",
+                build_name="openssl-container",
             )
         ],
     )
@@ -4836,6 +5006,183 @@ def test_sync_downstream_versions_list_normalizes_v_prefix(monkeypatch, ace_enab
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
     assert affect.assist_meta["osv_versions"] == ["v1.2.3"]
     assert affect.assist_meta["osv_version_checked"] == "1.2.3"
+
+
+@pytest.mark.parametrize(
+    ("sibling_version", "expected_status", "expected_version"),
+    [
+        ("1.0.0", "affected", "1.0.0"),
+        ("3.0.0", "not_affected", "2.0.0"),
+    ],
+)
+def test_catalog_hit_records_version_checked_against_sibling_list(
+    ace_enabled, sibling_version, expected_status, expected_version
+):
+    hit = _catalog_hit(
+        "rhel-9.8.z",
+        "pkg:npm/widget@2.0.0",
+        source_component="widget",
+        sources=[
+            SimpleNamespace(
+                dependencies=[
+                    SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+                ]
+            )
+        ],
+    )
+
+    status, _, _, meta = _catalog_hit_range_outcome(
+        hit, {"widget": {"versions": [sibling_version]}}
+    )
+
+    assert status.value == expected_status
+    assert meta["osv_version_checked"] == expected_version
+
+
+def test_sync_downstream_parent_build_purl_uses_embedded_dep_version(
+    monkeypatch, ace_enabled
+):
+    """
+    Downstream catalog ranging must use the bundled component's version from
+    sources[].dependencies[], never the parent build PURL's version
+    (OSIDB-5947).
+    """
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["widget"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "widget",
+                    "build_type": "rpm",
+                    "source_component": "widget",
+                }
+            ],
+            ranges=[
+                {
+                    "source_component": "widget",
+                    "ranges": [
+                        {
+                            "type": "ECOSYSTEM",
+                            "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                        }
+                    ],
+                }
+            ],
+        ),
+    )
+    dep = SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+                source_component="widget",
+                sources=[SimpleNamespace(dependencies=[dep])],
+            )
+        ],
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == OsvStatus.AFFECTED.value
+    assert affect.assist_meta["range_source"] == "sibling"
+    assert affect.assist_meta["osv_version_checked"] == "1.0.0"
+
+
+def test_sync_downstream_versions_list_ignores_parent_build_version(
+    monkeypatch, ace_enabled
+):
+    """
+    The sibling versions list must be matched against the bundled
+    component's version, never the parent build PURL's version (OSIDB-5947).
+    """
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["widget"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "widget",
+                    "build_type": "rpm",
+                    "source_component": "widget",
+                }
+            ],
+            ranges=[{"source_component": "widget", "versions": ["1.0.0"]}],
+        ),
+    )
+    dep = SimpleNamespace(version="1.0.0", name="widget", ecosystem="npm")
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+                source_component="widget",
+                sources=[SimpleNamespace(dependencies=[dep])],
+            )
+        ],
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_versions"] == ["1.0.0"]
+    assert affect.assist_meta["osv_version_checked"] == "1.0.0"
+
+
+def test_sync_downstream_versions_list_parent_build_only_is_no_version(
+    monkeypatch, ace_enabled
+):
+    """
+    A catalog hit that is only a parent build of the component (carrying no
+    version of it) must yield NO_VERSION against a sibling versions list,
+    not a membership verdict from the parent build's version (OSIDB-5947).
+    """
+    flaw = FlawFactory(
+        components=["widget"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "widget",
+                    "build_type": "rpm",
+                    "source_component": "widget",
+                }
+            ],
+            ranges=[{"source_component": "widget", "versions": ["1.0.0"]}],
+        ),
+    )
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
+                source_component="widget",
+                build_name="parent",
+            )
+        ],
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NEW
+    assert affect.assist_meta["osv_status"] == OsvStatus.NO_VERSION.value
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
 
 
 def test_sync_downstream_missing_range_link_manual_triage(monkeypatch, ace_enabled):

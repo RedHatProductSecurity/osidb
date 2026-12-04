@@ -3,14 +3,22 @@
 import pytest
 
 from apps.ace.constants import LABEL_MANUAL_TRIAGE
-from apps.ace.tasks import _sync_affects_from_results
+from apps.ace.tasks import HAS_LIB_NEWTOPIA, _sync_affects_from_results
 from collectors.component_mapping.core import sync_component_mapping
 from osidb.models import Impact
 from osidb.models.affect import Affect
 from osidb.models.flaw.label import WorkflowLabel
 from osidb.tests.factories import FlawFactory, PsModuleFactory, PsUpdateStreamFactory
 
-pytestmark = [pytest.mark.unit, pytest.mark.django_db]
+# every test ranges results through _sync_affects_from_results, which needs
+# the version comparison functions from lib_newtopia (>= 1.2.0)
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.django_db,
+    pytest.mark.skipif(
+        not HAS_LIB_NEWTOPIA, reason="lib_newtopia (>= 1.2.0) not installed"
+    ),
+]
 
 
 @pytest.fixture

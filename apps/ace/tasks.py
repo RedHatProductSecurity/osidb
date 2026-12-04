@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import enum
 import importlib.metadata
 from collections import defaultdict
@@ -27,12 +29,6 @@ from apps.ace.osv_ranges import (
     match_component_to_upstream,
     osv_entry_to_package_info,
 )
-from apps.ace.version import (
-    OsvStatus,
-    determine_status,
-    extract_upstream_version,
-    parse_version_range_or,
-)
 from collectors.component_mapping.models import (
     AmbiguousNpmPackage,
     BlocklistEntry,
@@ -57,11 +53,23 @@ try:
         DownstreamCatalogQueryError,
         NewtopiaQuerier,
     )
+    from lib_newtopia.version import (  # type: ignore[import-untyped]
+        OsvStatus,
+        extract_upstream_version,
+    )
+    from lib_newtopia.version_range import (  # type: ignore[import-untyped]
+        VersionRangeEvaluator,
+        result_version_candidates,
+    )
 
     HAS_LIB_NEWTOPIA = True
 except ImportError:
     DownstreamCatalogQueryError = None  # type: ignore[assignment,misc]
     NewtopiaQuerier = None  # type: ignore[assignment,misc]
+    OsvStatus = None  # type: ignore[assignment,misc]
+    extract_upstream_version = None  # type: ignore[assignment,misc]
+    VersionRangeEvaluator = None  # type: ignore[assignment,misc]
+    result_version_candidates = None  # type: ignore[assignment,misc]
     HAS_LIB_NEWTOPIA = False
 
 _SKIPPED_BOT_TYPE = "AI-Bot-Skipped"
@@ -902,98 +910,38 @@ def _ace_tool_name() -> str:
         return f"osidb {osidb_version}"
 
 
-def _purl_version_ecosystem(purl_str: str) -> str | None:
-    """Return ``rpm`` when the PURL type is rpm so EVR epochs normalize correctly.
-
-    Returns ``None`` for non-rpm PURLs so callers fall back to
-    ``pkg_info.ecosystem`` (or empty-ecosystem heuristics) instead of forcing
-    RPM-lookalike stripping on Maven/npm/Go build versions.
-    """
-    try:
-        return "rpm" if PackageURL.from_string(purl_str).type == "rpm" else None
-    except Exception:
-        return None
-
-
-def _extract_version_from_result(
-    purl_str: str, result, query_component: str = ""
-) -> str | None:
-    """Extract a meaningful package version from a lib_newtopia result.
-
-    Priority:
-      1. PURL version — used for every PURL type that carries an explicit version
-         (rpm, npm, pypi, maven, generic, github, etc.).  Only OCI PURLs are
-         expected to lack a meaningful package version.
-      2. ``sources[].dependencies[].version`` — for container/OCI PURLs where the
-         real dependency version lives inside the build manifest.  When
-         *query_component* is given, only the dependency whose name matches is
-         used (prevents picking an unrelated dependency's version).
-      3. ``build_nvr`` minus ``build_name`` prefix — last-resort heuristic
-
-    Returns ``None`` when no version can be determined.
-    """
-    try:
-        purl_obj = PackageURL.from_string(purl_str)
-        purl_type = purl_obj.type
-        purl_version = purl_obj.version
-    except Exception:
-        return None
-
-    if purl_version and purl_type != "oci":
-        return purl_version
-
-    # Container/build PURLs — recover version from sources.dependencies
-    _arch_suffixes = (".x86_64", ".aarch64", ".ppc64le", ".s390x", ".noarch", ".i686")
-    needle = query_component.strip().lower()
-    sources = getattr(result, "sources", None) or []
-    for src in sources:
-        for dep in getattr(src, "dependencies", None) or []:
-            # When we know the query component, only match that dependency
-            if needle:
-                dep_name = (getattr(dep, "name", "") or "").strip().lower()
-                if dep_name != needle:
-                    continue
-            raw_ver = getattr(dep, "version", "") or ""
-            if not raw_ver:
-                continue
-            for suf in _arch_suffixes:
-                if raw_ver.endswith(suf):
-                    raw_ver = raw_ver[: -len(suf)]
-                    break
-            return raw_ver
-
-    # Fallback: build_nvr minus build_name prefix.
-    # Only trust build_nvr when the build describes the queried component,
-    # otherwise the version belongs to an unrelated container build.
-    build_name = getattr(result, "build_name", "") or ""
-    build_nvr = getattr(result, "build_nvr", "") or ""
-    if build_nvr and build_name and build_nvr.startswith(build_name + "-"):
-        if not needle or build_name.strip().lower() == needle:
-            return build_nvr[len(build_name) + 1 :]
-
-    return None
-
-
 def _osv_version_status(
-    purl_str: str,
     pkg_info: OsvPackageInfo | None,
-    result=None,
-    query_component: str = "",
-    version_ecosystem: str | None = None,
+    result,
+    query_component: str | list[str] = "",
 ) -> tuple[OsvStatus, str | None, str | None]:
     """
-    Determine the OSV affectedness status for a single lib_newtopia result purl.
+    Determine the OSV affectedness status for a single lib_newtopia result.
+
+    ``query_component`` is the queried component name, or several names that
+    all identify it on a result row (a downstream catalog hit is identified
+    by both its source component and its downstream package name).
 
     Returns ``(status, range_str, version_checked)`` where:
       - ``status`` is an :class:`OsvStatus` member
       - ``range_str`` is the range expression derived from upstream_purls, or ``None``
         when no range could be determined (NO_MATCH / NO_RANGE)
-      - ``version_checked`` is the upstream version extracted from the result purl, or
+      - ``version_checked`` is the upstream version the status was decided on, or
         ``None`` when no version was available (NO_MATCH / NO_RANGE / NO_VERSION)
 
-    When ``version_ecosystem`` is set, it is used only for extracting the
-    downstream build version (e.g. RPM epoch stripping). Range parsing still
-    uses ``pkg_info.ecosystem``.
+    Comparable versions are selected by lib_newtopia's ``VersionRangeEvaluator``:
+    only versions that belong to the queried component are compared, so a
+    parent build PURL (an RPM src package, a product ZIP, a ``pkg:github`` ref)
+    that merely bundles the component is never ranged by the parent build's
+    version, content digests are never ranged, and when a build embeds several
+    copies of the component any in-range copy wins so a known-fixed copy
+    cannot mask a vulnerable one (OSIDB-5947).  Searched names are the
+    queried component names plus the package name from the matched upstream
+    entry's own PURL, which records the downstream package name the
+    component ships under (e.g. CPAN's DBI as the perl-DBI RPM).  The
+    range is parsed in ``pkg_info.ecosystem`` while each candidate version
+    is normalized in its own packaging ecosystem (e.g. RPM epoch/release
+    stripping), independently of the range ecosystem.
     """
     if pkg_info is None:
         return OsvStatus.NO_MATCH, None, None
@@ -1002,18 +950,33 @@ def _osv_version_status(
     if range_str is None:
         return OsvStatus.NO_RANGE, None, None
 
-    version_str = _extract_version_from_result(
-        purl_str, result, query_component=query_component
-    )
-    extract_eco = pkg_info.ecosystem if version_ecosystem is None else version_ecosystem
-    upstream_version = extract_upstream_version(version_str, extract_eco)
-    if upstream_version is None:
-        return OsvStatus.NO_VERSION, range_str, None
+    if isinstance(query_component, str):
+        components = [query_component] if query_component else []
+    else:
+        components = [component for component in query_component if component]
 
-    status = determine_status(
-        upstream_version, parse_version_range_or(range_str, pkg_info.ecosystem)
+    # The queried component often ships downstream under a different package
+    # name (CPAN's DBI as the perl-DBI RPM).  The matched upstream entry's
+    # own PURL records that downstream package name, so it is searched for
+    # as well — a result row naming that package is the component's own
+    # build, while unrelated parent builds still never match.
+    if pkg_info.purl:
+        try:
+            purl_name = PackageURL.from_string(pkg_info.purl).name
+        except ValueError:
+            purl_name = None
+        if purl_name and purl_name.lower() not in {c.lower() for c in components}:
+            components.append(purl_name)
+
+    evaluator = VersionRangeEvaluator(
+        range_str,
+        component=components,
+        ecosystems=pkg_info.ecosystem,
     )
-    return status, range_str, upstream_version
+    outcome = evaluator.evaluate(result)
+    if outcome.status is OsvStatus.NO_VERSION:
+        return OsvStatus.NO_VERSION, range_str, None
+    return outcome.status, range_str, outcome.version
 
 
 def _sync_affects_from_results(
@@ -1077,9 +1040,8 @@ def _sync_affects_from_results(
                 continue
 
             osv_status, range_str, version_checked = _osv_version_status(
-                purl_str,
                 pkg_info,
-                result=result,
+                result,
                 query_component=resolved_name or flaw_component,
             )
 
@@ -1176,9 +1138,8 @@ def _sync_hummingbird_affects_from_results(
                 continue
 
             osv_status, range_str, version_checked = _osv_version_status(
-                purl_str,
                 pkg_info,
-                result=result,
+                result,
                 query_component=resolved_name or flaw_component,
             )
             affect = Affect(
@@ -1361,8 +1322,23 @@ def _apply_catalog_range_status(
     return "new"
 
 
+def _catalog_hit_components(hit, source_component: str) -> list[str]:
+    """Identity names for a downstream catalog hit.
+
+    The porcelain scoped the hit to its catalog entry, so both the shared
+    source component and the entry's downstream package name identify the
+    queried component on the row (e.g. ``jbcs-httpd24-openssl`` is a
+    downstream build of the ``openssl`` source component).  Unrelated
+    parent builds still never match either name.
+    """
+    components = [source_component]
+    downstream_name = (getattr(hit, "downstream_name", None) or "").strip()
+    if downstream_name and downstream_name != source_component:
+        components.append(downstream_name)
+    return components
+
+
 def _catalog_status_from_package(
-    purl_str: str,
     hit,
     source_component: str,
     pkg_info: OsvPackageInfo,
@@ -1370,11 +1346,9 @@ def _catalog_status_from_package(
 ) -> tuple[OsvStatus, dict[str, Any]]:
     """Run ``_osv_version_status`` and build assist_meta for a catalog hit."""
     osv_status, range_str, version_checked = _osv_version_status(
-        purl_str,
         pkg_info,
-        result=hit,
-        query_component=source_component,
-        version_ecosystem=_purl_version_ecosystem(purl_str),
+        hit,
+        query_component=_catalog_hit_components(hit, source_component),
     )
     return osv_status, {
         "osv_range_used": range_str,
@@ -1418,9 +1392,7 @@ def _catalog_hit_range_outcome(
             needle, osv_purls or [], ecosystem="", fuzzy=True
         )
         if osv_pkg is not None:
-            status, meta = _catalog_status_from_package(
-                purl_str, hit, needle, osv_pkg, "osv"
-            )
+            status, meta = _catalog_status_from_package(hit, needle, osv_pkg, "osv")
             if status not in (OsvStatus.NO_MATCH, OsvStatus.NO_RANGE):
                 assist_meta.update(meta)
                 return status, purl_str, ps_component, assist_meta
@@ -1429,9 +1401,7 @@ def _catalog_hit_range_outcome(
             needle, cveorg_purls or [], ecosystem="", fuzzy=True
         )
         if cve_pkg is not None:
-            status, meta = _catalog_status_from_package(
-                purl_str, hit, needle, cve_pkg, "cveorg"
-            )
+            status, meta = _catalog_status_from_package(hit, needle, cve_pkg, "cveorg")
             if status not in (OsvStatus.NO_MATCH, OsvStatus.NO_RANGE):
                 assist_meta.update(meta)
                 return status, purl_str, ps_component, assist_meta
@@ -1448,7 +1418,7 @@ def _catalog_hit_range_outcome(
             }
         )
         osv_status, meta = _catalog_status_from_package(
-            purl_str, hit, needle, pkg_info, "sibling"
+            hit, needle, pkg_info, "sibling"
         )
         assist_meta.update(meta)
     elif isinstance(range_entry.get("versions"), list) and range_entry.get("versions"):
@@ -1458,25 +1428,43 @@ def _catalog_hit_range_outcome(
         if not versions_used:
             osv_status = OsvStatus.NO_RANGE
         else:
-            version_eco = _purl_version_ecosystem(purl_str)
-            version_str = _extract_version_from_result(
-                purl_str,
-                hit,
-                query_component=source_component or "",
-            )
-            version_checked = extract_upstream_version(version_str, version_eco or "")
+            # Only versions that belong to the queried component are
+            # membership candidates: a parent build PURL's version must
+            # never be matched against the sibling versions list
+            # (OSIDB-5947).
+            versions_checked = []
+            for candidate in result_version_candidates(
+                hit, component=_catalog_hit_components(hit, needle)
+            ):
+                if not candidate.version:
+                    continue
+                # Downstream build versions use the rpm override only for
+                # rpm-flavored candidates; the upstream sibling versions
+                # below never do.
+                version = extract_upstream_version(
+                    candidate.version,
+                    "rpm" if candidate.ecosystem == "rpm" else "",
+                )
+                if version is not None:
+                    versions_checked.append(version)
             # Upstream sibling versions must not use the downstream rpm
             # override (e.g. 1.0.0-beta1 must not collapse to 1.0.0).
             versions_normalized = [
                 extract_upstream_version(v, "") for v in versions_used
             ]
             versions_normalized = [v for v in versions_normalized if v is not None]
-            if version_checked is None:
+            matched_version = next(
+                (v for v in versions_checked if v in versions_normalized), None
+            )
+            if not versions_checked:
                 osv_status = OsvStatus.NO_VERSION
-            elif version_checked in versions_normalized:
+                version_checked = None
+            elif matched_version is not None:
                 osv_status = OsvStatus.AFFECTED
+                version_checked = matched_version
             else:
                 osv_status = OsvStatus.NOT_AFFECTED
+                version_checked = versions_checked[0]
             assist_meta["osv_versions"] = versions_used
             assist_meta["osv_version_checked"] = version_checked
         assist_meta["osv_status"] = osv_status.value

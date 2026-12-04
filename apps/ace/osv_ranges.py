@@ -5,7 +5,7 @@ Adapts the OsvPackageInfo / _extract_osv_packages logic from vulncli/intake.py
 to work directly on the upstream_purls list stored in UpstreamData (no HTTP
 fetch needed — the data is already present in the database).
 
-Depends on apps/ace/version.py for version comparison.
+Depends on lib_newtopia (>= 1.2.0) for version comparison.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ class OsvPackageInfo:
 
     def affected_range(self) -> str | None:
         """
-        Convert OSV events to a version.py range expression string.
+        Convert OSV events to a lib_newtopia range expression string.
 
         When multiple range groups exist, they are joined with ``||`` so that
         ``parse_version_range_or()`` treats them as OR groups.
