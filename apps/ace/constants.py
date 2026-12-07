@@ -109,6 +109,19 @@ CHROMIUM_STREAMS = [
     ("epel-all", "chromium"),
 ]
 
+# Default for OSIDB_AFFECTS_MOZILLA_COMPONENTS (see AffectSettings)
+MOZILLA_NAMES = frozenset(
+    {
+        "firefox",
+        "thunderbird",
+    }
+)
+
+MOZILLA_MANUAL_TRIAGE_REASON = (
+    "Firefox and Thunderbird CVEs require manual triage: "
+    "ACE does not create affects or file trackers automatically."
+)
+
 # Go stdlib workflow constants
 GO_STDLIB_BUILDER_PRODUCTS = ["openshift-4", "cnv-4", "ossm-3"]
 GO_STDLIB_BUILDER_PURL = (

@@ -20,6 +20,7 @@ from apps.ace.constants import (
     LABEL_AUTO_REJECTED,
     LABEL_MANUAL_TRIAGE,
     LABEL_POTENTIAL_REJECTION,
+    MOZILLA_MANUAL_TRIAGE_REASON,
     NEWTOPIA_ECOSYSTEMS,
 )
 from apps.ace.osv_ranges import (
@@ -193,8 +194,9 @@ def _apply_special_component_workflows(
 ) -> dict[str, int]:
     """Run Go stdlib handlers for matching ``Flaw.components`` entries.
 
-    Chromium is owned by :func:`_run_chromium_workflow_if_needed` (runs before
-    catalog ranging so advisory CVSS is visible to ``auto_resolve``).
+    Chromium is owned by :func:`_run_chromium_workflow_if_needed` and Mozilla
+    by :func:`_run_mozilla_workflow_if_needed` (both run before catalog ranging so
+    advisory CVSS is visible to ``auto_resolve``).
     """
     totals: dict[str, int] = {
         "created": 0,
@@ -216,6 +218,8 @@ def _apply_special_component_workflows(
         if pf.workflow is SpecialWorkflow.CHROMIUM:
             # Already handled by _run_chromium_workflow_if_needed on the catalog
             # path; skip here so Chromium is not fetched/saved twice.
+            continue
+        if pf.workflow is SpecialWorkflow.MOZILLA:
             continue
         _apply_label(flaw, pf.label, reason=pf.reason)
         if pf.workflow is SpecialWorkflow.GO_STDLIB:
@@ -244,6 +248,7 @@ class PreFilterAction(enum.Enum):
 class SpecialWorkflow(enum.Enum):
     NONE = ""
     CHROMIUM = "chromium"
+    MOZILLA = "mozilla"
     GO_STDLIB = "go_stdlib"
 
 
@@ -374,6 +379,14 @@ def _is_chromium_component(component: str) -> bool:
     return component.strip().lower() in AffectSettings().chromium_components
 
 
+def _is_mozilla_component(component: str) -> bool:
+    """
+    Check whether the component identifies a Firefox/Thunderbird CVE, as
+    configured via ``OSIDB_AFFECTS_MOZILLA_COMPONENTS``.
+    """
+    return component.strip().lower() in AffectSettings().mozilla_components
+
+
 def _apply_label(flaw: Flaw, label: str, reason: str = "") -> None:
     if not label:
         return
@@ -393,13 +406,14 @@ def _pre_filter_component(
       1. Blocklist -> skip (auto-rejected)
       2. Go stdlib -> special workflow
       3. Chromium -> special workflow
-      4. Resolve component name
-      5. Manual-triage guard -> manual triage if configured (e.g. kernel)
-      6. Verified mapping guard -> manual triage if unverified
-      7. Cross-ecosystem guard -> manual triage if ambiguous
-      8. Semi-strict review -> manual triage if unresolved
-      9. Confidence check -> potential-rejection if low confidence
-      10. All checks pass -> search (auto-affects)
+      4. Mozilla -> special workflow
+      5. Resolve component name
+      6. Manual-triage guard -> manual triage if configured (e.g. kernel)
+      7. Verified mapping guard -> manual triage if unverified
+      8. Cross-ecosystem guard -> manual triage if ambiguous
+      9. Semi-strict review -> manual triage if unresolved
+      10. Confidence check -> potential-rejection if low confidence
+      11. All checks pass -> search (auto-affects)
     """
     component_lower = component.strip().lower()
 
@@ -432,6 +446,14 @@ def _pre_filter_component(
             action=PreFilterAction.SPECIAL,
             label=LABEL_AUTO_AFFECTS,
             workflow=SpecialWorkflow.CHROMIUM,
+        )
+
+    # Mozilla check
+    if _is_mozilla_component(component):
+        return PreFilterResult(
+            action=PreFilterAction.SPECIAL,
+            label=LABEL_AUTO_AFFECTS,
+            workflow=SpecialWorkflow.MOZILLA,
         )
 
     resolved, has_custom_mapping = _resolve_component(component)
@@ -562,6 +584,21 @@ def _parse_chrome_advisory(advisory_url: str, cve_id: str) -> dict:
     except Exception as exc:
         logger.warning("Could not parse Chrome advisory %s: %s", advisory_url, exc)
     return {}
+
+
+def _handle_mozilla(flaw: Flaw) -> dict[str, int]:
+    """
+    Handle Mozilla CVEs: Do not auto-create affects. Manual triage is needed until
+    special handling for non-shipped CVEs is implemented (OSIDB-5752).
+    """
+    logger.info("Mozilla workflow flaw=%s: no auto-created affects", flaw.uuid)
+    return {
+        "created": 0,
+        "skipped": 0,
+        "skipped_existing": 0,
+        "marked_notaffected": 0,
+        "pre_filtered": 1,
+    }
 
 
 def _handle_chromium(flaw: Flaw) -> dict[str, int]:
@@ -1532,6 +1569,28 @@ def _run_chromium_workflow_if_needed(
     return empty
 
 
+def _run_mozilla_workflow_if_needed(
+    flaw: Flaw, components: list[str]
+) -> dict[str, int]:
+    """Run the Mozilla handler when a component selects that workflow."""
+    empty = {
+        "created": 0,
+        "skipped": 0,
+        "skipped_existing": 0,
+        "marked_notaffected": 0,
+        "pre_filtered": 0,
+    }
+    for component in components:
+        pf = _pre_filter_component(flaw, component, "")
+        if pf.action is not PreFilterAction.SPECIAL:
+            continue
+        if pf.workflow is not SpecialWorkflow.MOZILLA:
+            continue
+        _apply_label(flaw, pf.label, reason=pf.reason)
+        return _handle_mozilla(flaw)
+    return empty
+
+
 def _sync_downstream_affects(
     flaw: Flaw,
     hits: list,
@@ -1545,7 +1604,7 @@ def _sync_downstream_affects(
     Multiple builds that share ``(ps_update_stream, ps_component)`` are combined
     before save: any ``AFFECTED`` hit wins; ``NOT_AFFECTED`` only when every hit
     in the group is out of range. Chromium stream keys are left to
-    :func:`_handle_chromium`.
+    :func:`_handle_chromium`. Mozilla components are skipped.
     """
     created = 0
     skipped = 0
@@ -1615,6 +1674,12 @@ def _sync_downstream_affects(
             key = (ps_update_stream, ps_component)
             if key in chromium_keys:
                 skipped_existing += 1
+                continue
+            if ps_component and _is_mozilla_component(ps_component.rsplit("/", 1)[-1]):
+                _apply_label(
+                    flaw, LABEL_MANUAL_TRIAGE, reason=MOZILLA_MANUAL_TRIAGE_REASON
+                )
+                skipped += 1
                 continue
             grouped[key].append(hit)
 
@@ -1814,6 +1879,12 @@ def sync_flaw_affects_from_newcli(
             "Install lib-newtopia from the internal Nexus repository to enable this feature.",
             flaw_id,
         )
+        flaw = Flaw.objects.get(uuid=flaw_id)
+        if any(
+            _is_mozilla_component(component)
+            for component in _nonempty_components(flaw.components)
+        ):
+            _apply_label(flaw, LABEL_MANUAL_TRIAGE, reason=MOZILLA_MANUAL_TRIAGE_REASON)
         return {"skipped_reason": "lib_newtopia not installed"}
 
     flaw = Flaw.objects.get(uuid=flaw_id)
@@ -1843,6 +1914,10 @@ def sync_flaw_affects_from_newcli(
     if any(_is_chromium_component(component) for component in components):
         _apply_label(flaw, LABEL_MANUAL_TRIAGE, reason=CHROMIUM_MANUAL_TRIAGE_REASON)
 
+    # Mozilla CVEs get no automatic affects or trackers.
+    if any(_is_mozilla_component(component) for component in components):
+        _apply_label(flaw, LABEL_MANUAL_TRIAGE, reason=MOZILLA_MANUAL_TRIAGE_REASON)
+
     settings = AffectSettings()
     catalog_entry = _enabled_downstream_catalog(flaw, settings)
     if catalog_entry is not None:
@@ -1853,6 +1928,9 @@ def sync_flaw_affects_from_newcli(
         # Chromium owns fedora-all / epel-all before catalog ranging; catalog
         # skips those keys. Go stdlib still runs after the catalog.
         totals = _run_chromium_workflow_if_needed(flaw, components)
+        mozilla_totals = _run_mozilla_workflow_if_needed(flaw, components)
+        for key, value in mozilla_totals.items():
+            totals[key] = totals.get(key, 0) + value
         # Advisory CVSS must be visible when catalog affects call auto_resolve.
         flaw.refresh_from_db()
         catalog_totals = _sync_downstream_catalog(
@@ -1896,6 +1974,8 @@ def sync_flaw_affects_from_newcli(
             # Special workflow handling
             if pre_filter.workflow is SpecialWorkflow.CHROMIUM:
                 stats = _handle_chromium(flaw)
+            elif pre_filter.workflow is SpecialWorkflow.MOZILLA:
+                stats = _handle_mozilla(flaw)
             elif pre_filter.workflow is SpecialWorkflow.GO_STDLIB:
                 stats = _handle_go_stdlib(
                     flaw,

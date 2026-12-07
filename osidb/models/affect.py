@@ -14,7 +14,7 @@ from psqlextra.fields import HStoreField
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from apps.ace.constants import CHROMIUM_NAMES
+from apps.ace.constants import CHROMIUM_NAMES, MOZILLA_NAMES
 from apps.bbsync.constants import RHSCL_BTS_KEY
 from apps.bbsync.mixins import BugzillaSyncMixin
 from apps.bbsync.models import BugzillaComponent
@@ -60,6 +60,12 @@ class AffectSettings(BaseSettings):
     # trackers are filed automatically (OSIDB-5873).
     chromium_components: list[str] = Field(
         default_factory=lambda: sorted(CHROMIUM_NAMES),
+    )
+    # Flaw component names identifying Mozilla CVE. ACE runs Mozilla
+    # workflow for these and moves the flaw to manual triage. ACE does not automatically
+    # file trackers for these components (OSIDB-5752).
+    mozilla_components: list[str] = Field(
+        default_factory=lambda: sorted(MOZILLA_NAMES),
     )
     # PS modules to include when querying lib-newtopia for hummingbird affects.
     # Hummingbird affects are created immediately on component change, with no workflow gate.
