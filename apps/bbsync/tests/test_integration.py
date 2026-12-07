@@ -68,7 +68,7 @@ class TestBBSyncIntegration:
         test_api_v2_uri,
         bugzilla_token,
         jira_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
     ):
         """
         test creating a flaw with Bugzilla two-way sync
@@ -953,13 +953,21 @@ class TestBBSyncIntegration:
             "updated_dt": flaw1.updated_dt,
             "embargoed": False,
         }
+        # the flaw sync to Bugzilla is performed asynchronously, so the request
+        # itself succeeds and the unsaveable condition only surfaces later when
+        # BZSyncManager runs the actual sync
+        response = auth_client().put(
+            f"{test_api_v2_uri}/flaws/{flaw1.uuid}",
+            flaw_data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+        )
+        assert response.status_code == 200
+
+        # simulate what BZSyncManager would do when executed by Celery
+        flaw1 = Flaw.objects.get(uuid=flaw1.uuid)
         with pytest.raises(UnsaveableFlawError, match="Unable to remove a CVE ID"):
-            auth_client().put(
-                f"{test_api_v2_uri}/flaws/{flaw1.uuid}",
-                flaw_data,
-                format="json",
-                HTTP_BUGZILLA_API_KEY="SECRET",
-            )
+            flaw1._perform_bzsync(bz_api_key="SECRET")
 
 
 class TestBBSyncSaveIntegration:
