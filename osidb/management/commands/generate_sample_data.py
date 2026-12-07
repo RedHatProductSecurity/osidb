@@ -533,6 +533,7 @@ class Command(BaseCommand):
                 resolution=resolution,
                 ps_update_stream=linked_affects[0].ps_update_stream,
                 cve_id=linked_affects[0].cve_id,
+                ps_component=linked_affects[0].ps_component,
                 acl_read=acl_read,
                 acl_write=acl_write,
                 meta_attr={"test": "1"},

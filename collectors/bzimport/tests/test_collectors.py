@@ -87,6 +87,8 @@ class TestBugzillaTrackerCollector:
         # no affect, thus this should be empty
         assert list(tracker.affects.all()) == []
         assert tracker.ps_update_stream == "epel-all"
+        # parsed out of the summary and stored in a real column
+        assert tracker.ps_component == "jhead"
 
     @pytest.mark.vcr
     def test_sync_embargoed_tracker(self, bz_tracker_collector):

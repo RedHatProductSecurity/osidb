@@ -691,6 +691,7 @@ class TrackerSerializer(
                 "uuid",
                 "special_handling",
                 "resolved_dt",
+                "ps_component",
             ]
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
@@ -705,6 +706,7 @@ class TrackerSerializer(
             "not_affected_justification",
             "special_handling",
             "resolved_dt",
+            "ps_component",
         ]
 
     @staticmethod
@@ -767,6 +769,10 @@ class TrackerSerializer(
         TIMEZONE = timezone.get_current_timezone()
         tracker.created_dt = timezone.datetime(1970, 1, 1, tzinfo=TIMEZONE)
         tracker.updated_dt = timezone.datetime(1970, 1, 1, tzinfo=TIMEZONE)
+        if len(affects) > 0:
+            tracker.ps_component = affects[0].ps_component
+        else:
+            tracker.ps_component = ""
         tracker.save(no_alerts=True, auto_timestamps=False)
         # create affect-tracker links
         for affect in affects:
