@@ -107,10 +107,6 @@ class BugzillaQuerier(BugzillaConnector):
         """get Bugzilla bug data"""
         return self.get_bug(bz_id, include_fields=include_fields).get_raw_data()
 
-    def get_bug_comments(self, bz_id):
-        """get Bugzilla bug comments"""
-        return self.get_bug(bz_id).getcomments()
-
     ###################
     # QUERY MODIFIERS #
     ###################
@@ -163,27 +159,6 @@ class BugzillaQuerier(BugzillaConnector):
     #####################
     # MULTI BUG QUERIES #
     #####################
-
-    def query_all_flaws(self):
-        """general query for all flaws"""
-        return {
-            "product": "Security Response",
-            "component": ["vulnerability", "vulnerability-draft"],
-            "include_fields": ["id", "last_change_time", "summary"],
-        }
-
-    def get_ids(self, query, updated_after=None, updated_before=None):
-        """get bug IDs based on given query with optional updated time restriction"""
-        return sorted(
-            self.run_query(
-                self.query_last_updated(
-                    query,
-                    updated_after,
-                    updated_before,
-                )
-            ),
-            key=lambda x: x[1],  # sort by ascending last change time
-        )
 
     def _run_query(self, query):
         try:
