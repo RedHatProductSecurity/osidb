@@ -1742,6 +1742,7 @@ class TrackerFilter(
             "status": ["exact"],
             "resolution": ["exact"],
             "ps_update_stream": ["exact"],
+            "ps_component": ["exact"],
             "created_dt": ["exact"]
             + LT_GT_LOOKUP_EXPRS
             + LTE_GTE_LOOKUP_EXPRS
@@ -1958,6 +1959,7 @@ class TrackerV1Filter(TrackerFilter):
             "status": ["exact"],
             "resolution": ["exact"],
             "ps_update_stream": ["exact"],
+            "ps_component": ["exact"],
             "created_dt": ["exact"]
             + LT_GT_LOOKUP_EXPRS
             + LTE_GTE_LOOKUP_EXPRS

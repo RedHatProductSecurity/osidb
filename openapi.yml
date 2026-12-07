@@ -7820,6 +7820,7 @@ paths:
             - -cve_id
             - -embargoed
             - -external_system_id
+            - -ps_component
             - -ps_update_stream
             - -resolution
             - -status
@@ -7832,6 +7833,7 @@ paths:
             - cve_id
             - embargoed
             - external_system_id
+            - ps_component
             - ps_update_stream
             - resolution
             - status
@@ -7841,6 +7843,19 @@ paths:
         description: |+
           Ordering
 
+        explode: false
+        style: form
+      - in: query
+        name: ps_component
+        schema:
+          type: string
+      - in: query
+        name: ps_component__in
+        schema:
+          type: array
+          items:
+            type: string
+        description: Multiple values may be separated by commas.
         explode: false
         style: form
       - in: query
@@ -13578,6 +13593,7 @@ paths:
             - -cve_id
             - -embargoed
             - -external_system_id
+            - -ps_component
             - -ps_update_stream
             - -resolution
             - -status
@@ -13609,6 +13625,7 @@ paths:
             - cve_id
             - embargoed
             - external_system_id
+            - ps_component
             - ps_update_stream
             - resolution
             - status
@@ -13618,6 +13635,19 @@ paths:
         description: |+
           Ordering
 
+        explode: false
+        style: form
+      - in: query
+        name: ps_component
+        schema:
+          type: string
+      - in: query
+        name: ps_component__in
+        schema:
+          type: array
+          items:
+            type: string
+        description: Multiple values may be separated by commas.
         explode: false
         style: form
       - in: query
@@ -21297,6 +21327,9 @@ components:
           - 'null'
           format: date-time
           readOnly: true
+        ps_component:
+          type: string
+          readOnly: true
         embargoed:
           type: boolean
           description: The embargoed boolean attribute is technically read-only as
@@ -21330,6 +21363,7 @@ components:
       - errata
       - external_system_id
       - not_affected_justification
+      - ps_component
       - resolution
       - resolved_dt
       - special_handling
@@ -21403,6 +21437,9 @@ components:
           - 'null'
           format: date-time
           readOnly: true
+        ps_component:
+          type: string
+          readOnly: true
         embargoed:
           type: boolean
           description: The embargoed boolean attribute is technically read-only as
@@ -21435,6 +21472,7 @@ components:
       - embargoed
       - errata
       - not_affected_justification
+      - ps_component
       - ps_update_stream
       - resolution
       - resolved_dt
@@ -21628,6 +21666,9 @@ components:
           - 'null'
           format: date-time
           readOnly: true
+        ps_component:
+          type: string
+          readOnly: true
         embargoed:
           type: boolean
           description: The embargoed boolean attribute is technically read-only as
@@ -21661,6 +21702,7 @@ components:
       - errata
       - external_system_id
       - not_affected_justification
+      - ps_component
       - resolution
       - resolved_dt
       - special_handling

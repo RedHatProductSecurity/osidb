@@ -691,6 +691,7 @@ class TrackerSerializer(
                 "uuid",
                 "special_handling",
                 "resolved_dt",
+                "ps_component",
             ]
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
@@ -705,6 +706,7 @@ class TrackerSerializer(
             "not_affected_justification",
             "special_handling",
             "resolved_dt",
+            "ps_component",
         ]
 
     @staticmethod
