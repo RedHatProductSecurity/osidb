@@ -542,14 +542,76 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
 
         an affect with no tracker linked is always linked even by a duplicate
         tracker as showing a duplicate is better than showing nothing
+
+        must be called inside a transaction: it locks the flaws of the
+        affected affects before the affect rows themselves (matching the
+        flaw-first lock order of unembargo() and of the flaw reclassification
+        done by the callers) and re-reads the target affects' links under
+        the lock, so the duplicate preference is decided on the current
+        state, not on the caller's snapshot
+
+        only the affects seen before the locking are reconciled, all of
+        them with their flaws locked: an affect that moved under this
+        tracker while the locks were being taken (e.g. by a concurrent
+        API tracker update) is left alone for the next sync to reconcile,
+        as its flaw cannot be locked anymore in primary key order
+
+        returns the UUIDs of the flaws whose affects changed their tracker link
         """
+        from osidb.models import Flaw
+
         target = set(target_affects)
         current = set(self.affects.all())
 
+        # lock the flaws of every affect whose link may be written below
+        # before any affect row is locked: unembargo() saves the flaw first
+        # and only then locks its affects (osidb/mixins.py), so this
+        # transaction must take the flaw lock first as well or a concurrent
+        # unembargo of the same flaw can deadlock with the link writes.
+        # pk order keeps concurrent relinks sharing flaws deadlock-free too
+        #
+        # shortcut: affect API writes (e.g. the sub-flaw destroy view in
+        # osidb/api_views.py) still lock the affect row before its flaw and
+        # can therefore deadlock with this - PostgreSQL aborts one side and
+        # both paths are retried, so reordering them is left to a separate
+        # change
+        list(
+            Flaw._base_manager.select_for_update(no_key=True)
+            .filter(pk__in={affect.flaw_id for affect in target | current})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+        # re-read the target affects' links under the lock: a concurrent
+        # relink serialized behind the flaw lock above may have re-pointed
+        # them since the caller's snapshot, and the duplicate decision
+        # below must be made on the current state
+        fresh_tracker_ids = dict(
+            Affect.objects.filter(pk__in={affect.pk for affect in target}).values_list(
+                "pk", "tracker_id"
+            )
+        )
+
         to_link = set()
+        # the duplicate preference rule only applies when this tracker is a
+        # duplicate itself - load the currently linked trackers of the target
+        # affects in one query only in that case
+        existing_trackers = {}
+        if self.is_duplicate:
+            existing_trackers = {
+                tracker.pk: tracker
+                for tracker in Tracker.objects.filter(
+                    pk__in={
+                        tracker_id
+                        for tracker_id in fresh_tracker_ids.values()
+                        if tracker_id is not None and tracker_id != self.pk
+                    }
+                )
+            }
+
         for affect in target:
-            existing = affect.tracker
-            if self.is_duplicate and existing is not None and not existing.is_duplicate:
+            existing = existing_trackers.get(fresh_tracker_ids.get(affect.pk))
+            if existing is not None and not existing.is_duplicate:
                 # keep the relevant tracker already linked; do not steal the
                 # affect with this duplicate tracker
                 continue
@@ -559,20 +621,32 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
             to_link.add(affect)
 
         unlinked = current - to_link
-        newly_linked = to_link - current
+        # compute the newly linked from the fresh state: a concurrent relink
+        # serialized behind the flaw lock may have moved a target affect to
+        # another tracker while the locks were being taken, and this newly
+        # synced tracker must win it back
+        newly_linked = {
+            affect for affect in to_link if fresh_tracker_ids.get(affect.pk) != self.pk
+        }
 
-        # unlink the affects this tracker no longer covers
-        self.affects.remove(*unlinked)
-        self.affects.add(*to_link)
+        # unlink the affects this tracker no longer covers and link the
+        # newly covered ones; affects whose link does not change are
+        # left alone
+        if unlinked:
+            self.affects.remove(*unlinked)
+        if newly_linked:
+            self.affects.add(*newly_linked)
 
         # remove/add above are bulk UPDATEs which fire no Affect post_save
         # signals so the BU labels depending on tracker links are resynced here
         flaw_ids_to_sync = {affect.flaw_id for affect in unlinked | newly_linked}
         if flaw_ids_to_sync:
-            from osidb.models import BULabel, Flaw
+            from osidb.models import BULabel
 
             for flaw in Flaw.objects.filter(uuid__in=flaw_ids_to_sync):
                 BULabel.sync_for_flaw(flaw)
+
+        return flaw_ids_to_sync
 
     @property
     def is_acked(self):
