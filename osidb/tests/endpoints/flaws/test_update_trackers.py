@@ -5,7 +5,7 @@ import pytest
 from django.utils import timezone as django_timezone
 from rest_framework import status
 
-from apps.bbsync.save import BugzillaSaver
+from apps.trackers.bugzilla.save import TrackerBugzillaSaver
 from osidb.models import Affect, Impact, Tracker
 from osidb.sync_manager import BZTrackerDownloadManager
 from osidb.tests.factories import (
@@ -382,7 +382,7 @@ class TestEndpointsFlawsUpdateTrackers:
             BZTrackerDownloadManager, "schedule", lambda *args, **kwargs: None
         )
         # enable autospec to get self as part of the method call args
-        with patch.object(BugzillaSaver, "save", autospec=True) as mock_save:
+        with patch.object(TrackerBugzillaSaver, "save", autospec=True) as mock_save:
             response = auth_client().put(
                 f"{test_api_uri}/flaws/{flaw.uuid}",
                 flaw_data,

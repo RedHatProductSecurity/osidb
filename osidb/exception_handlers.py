@@ -24,6 +24,7 @@ from apps.trackers.exceptions import (
     MissingTargetReleaseVersionError,
     MissingVulnerabilityIssueFieldError,
     TrackerCreationError,
+    UnsupportedTrackerError,
 )
 from collectors.bzimport.exceptions import RecoverableBZImportException
 from osidb.exceptions import JiraUserMappingException
@@ -79,6 +80,7 @@ def exception_handler(exc, context):
         MissingTargetReleaseVersionError,
         MissingVulnerabilityIssueFieldError,
         TrackerCreationError,
+        UnsupportedTrackerError,
         # BZImport
         RecoverableBZImportException,
         # User mapping

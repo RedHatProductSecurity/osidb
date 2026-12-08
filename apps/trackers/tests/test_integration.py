@@ -8,6 +8,7 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from apps.trackers.exceptions import UnsupportedTrackerError
 from apps.trackers.save import TrackerSaver
 from collectors.bzimport.collectors import (
     BugzillaTrackerCollector,
@@ -39,6 +40,9 @@ class TestTrackerSaver:
             .first()
         )
         ps_module = ps_update_stream.active_to_ps_module
+        # Bugzilla trackers are filed for community products only
+        ps_module.ps_product.business_unit = "Community"
+        ps_module.ps_product.save()
 
         # 2) define all the context
         flaw = FlawFactory(
@@ -98,12 +102,14 @@ class TestTrackerSaver:
         assert loaded_tracker.affects.first() == affect
         assert not loaded_tracker.alerts.exists()
 
-    @pytest.mark.vcr
-    def test_tracker_update_bugzilla(
+    def test_tracker_update_bugzilla_rejected(
         self, bugzilla_token, setup_sample_external_resources
     ):
         """
-        test basic Bugzilla tracker update
+        test that updating an existing Bugzilla tracker is rejected
+
+        Bugzilla trackers are create-only; they are filed once and never
+        updated afterwards
         """
         # 1) get valid external data
         ps_update_stream = (
@@ -127,58 +133,20 @@ class TestTrackerSaver:
             resolution=Affect.AffectResolution.DELEGATED,
         )
 
-        # 3) define a tracker model instance
-        #    according an exising Bugzilla tracker
-        tracker_id = "2291491"
-        updated_dt = "2024-11-13T12:56:45Z"
+        # 3) define a tracker model instance according to an existing Bugzilla tracker
         tracker = TrackerFactory(
             affects=[affect],
-            bz_id=tracker_id,
+            bz_id="2291491",
             embargoed=flaw.embargoed,
             ps_update_stream=ps_update_stream.name,
             type=Tracker.TrackerType.BUGZILLA,
             status="NEW",
             resolution="",
-            meta_attr={
-                "whiteboard": {"flaws": [flaw.uuid]},
-                "updated_dt": updated_dt,
-                "ps_module": affect.ps_module,
-                "ps_component": affect.ps_component,
-            },
-            updated_dt=timezone.datetime.strptime(updated_dt, BZ_DT_FMT),
         )
-        assert tracker.bz_id == tracker_id
-        # 4) update tracker in OSIDB and Bugzilla
-        ts = TrackerSaver(tracker, bz_api_key=bugzilla_token)
-        updated_tracker = ts.save()
-        assert updated_tracker.bz_id == tracker_id
-        assert updated_tracker.uuid == tracker.uuid
-        updated_tracker.save(auto_timestamps=False)
 
-        # 5) load tracker from Bugzilla
-        btc = BugzillaTrackerCollector()
-        btc.bz_querier._bz_api_key = bugzilla_token
-
-        btc.sync_tracker(updated_tracker.bz_id)
-        BZTrackerDownloadManager.link_tracker_with_affects(updated_tracker.bz_id)
-
-        # 6) get the newly loaded tracker from the DB
-        loaded_tracker = Tracker.objects.get(external_system_id=tracker_id)
-
-        # 7) check the correct result of the update and loading
-        assert loaded_tracker.bz_id == tracker_id
-        assert not loaded_tracker.embargoed
-        assert loaded_tracker.type == Tracker.TrackerType.BUGZILLA
-        assert loaded_tracker.ps_update_stream == ps_update_stream.name
-        assert loaded_tracker.status == "NEW"
-        assert not loaded_tracker.resolution
-        assert loaded_tracker.affects.count() == 1
-        assert loaded_tracker.affects.first() == affect
-        assert not loaded_tracker.alerts.exists()
-
-        # 8) check that the update actually happened
-        assert "updated_dt" in loaded_tracker.meta_attr
-        assert updated_dt != loaded_tracker.meta_attr["updated_dt"]
+        # 4) updating an existing Bugzilla tracker must be refused
+        with pytest.raises(UnsupportedTrackerError, match="never updated"):
+            TrackerSaver(tracker, bz_api_key=bugzilla_token).save()
 
 
 class TestTrackerAPI:
@@ -204,6 +172,9 @@ class TestTrackerAPI:
             .first()
         )
         ps_module = ps_update_stream.active_to_ps_module
+        # Bugzilla trackers are filed for community products only
+        ps_module.ps_product.business_unit = "Community"
+        ps_module.ps_product.save()
 
         # 2) define all the context
         flaw = FlawFactory(
@@ -250,9 +221,7 @@ class TestTrackerAPI:
         assert tracker_json["type"] == Tracker.TrackerType.BUGZILLA
         assert tracker_json["ps_update_stream"] == ps_update_stream.name
 
-    # Stuck since the time syncing is throwing an ERROR
-    @pytest.mark.vcr
-    def test_tracker_update_bugzilla(
+    def test_tracker_update_bugzilla_rejected(
         self,
         auth_client,
         bugzilla_token,
@@ -263,14 +232,18 @@ class TestTrackerAPI:
         test_api_v2_uri,
     ):
         """
-        test the whole stack Bugzilla tracker update
-        starting on the API and ending in Bugzilla
+        test the whole stack rejection of a Bugzilla tracker update
+
+        Bugzilla trackers are create-only, so updating one through the API is
+        refused rather than written back to Bugzilla
         """
         # 1) get valid external data
-        ps_update_streams = PsUpdateStream.objects.filter(
-            active_to_ps_module__bts_name="bugzilla"
-        ).order_by("name")
-        ps_module = ps_update_streams.first().active_to_ps_module
+        ps_update_stream = (
+            PsUpdateStream.objects.filter(active_to_ps_module__bts_name="bugzilla")
+            .order_by("name")
+            .first()
+        )
+        ps_module = ps_update_stream.active_to_ps_module
 
         # 2) define all the context
         flaw = FlawFactory(
@@ -280,39 +253,31 @@ class TestTrackerAPI:
         )
         affect = AffectFactory(
             flaw=flaw,
-            ps_update_stream=ps_update_streams[0].name,
+            ps_update_stream=ps_update_stream.name,
             ps_component=ps_module.default_component,
             affectedness=Affect.AffectAffectedness.AFFECTED,
             resolution=Affect.AffectResolution.DELEGATED,
         )
 
-        # 3) define a tracker model instance
-        #    according an exising Bugzilla tracker
-        tracker_id = "2291491"
+        # 3) define a tracker model instance according to an existing Bugzilla tracker
         updated_dt = "2024-06-13T14:29:58Z"
         tracker = TrackerFactory(
             affects=[affect],
-            bz_id=tracker_id,
+            bz_id="2291491",
             embargoed=flaw.embargoed,
-            ps_update_stream=ps_update_streams[0].name,
+            ps_update_stream=ps_update_stream.name,
             type=Tracker.TrackerType.BUGZILLA,
             meta_attr={"blocks": '["2217733"]', "updated_dt": updated_dt},
             updated_dt=timezone.datetime.strptime(updated_dt, BZ_DT_FMT),
         )
-        print(ps_update_streams[0].name)
-        # 4) update tracker in OSIDB and Bugzilla
+
+        # 4) updating the Bugzilla tracker through the API must be refused
         tracker_data = {
             "affects": [affect.uuid],
             "embargoed": flaw.embargoed,
-            "ps_update_stream": ps_update_streams[1].name,  # new value
+            "ps_update_stream": ps_update_stream.name,
             "updated_dt": updated_dt,
         }
-
-        # update the affect's PS update stream since the tracker's ps_update_stream would be changed
-        # validation requires the update streams to be the same.
-        affect.ps_update_stream = ps_update_streams[1].name
-        affect.save(auto_timestamps=False)
-
         response = auth_client().put(
             f"{test_api_v2_uri}/trackers/{tracker.uuid}",
             tracker_data,
@@ -322,21 +287,7 @@ class TestTrackerAPI:
             HTTP_JIRA_API_KEY=jira_token,
         )
 
-        assert response.status_code == 200
-
-        # 5) the actual update in the database happens async
-        #    so check at least the correct data in the response
-        tracker_json = response.json()
-        assert tracker_json["external_system_id"] == tracker_id
-        assert not tracker_json["embargoed"]
-        assert tracker_json["type"] == Tracker.TrackerType.BUGZILLA
-        assert tracker_json["ps_update_stream"] == ps_update_streams[1].name
-        assert len(tracker_json["affects"]) == 1
-        assert tracker_json["affects"][0] == str(affect.uuid)
-        assert not tracker_json["alerts"]
-
-        # 6) check that the actual update did not happen
-        assert updated_dt == tracker_json["updated_dt"]
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
     @pytest.mark.vcr
     def test_tracker_create_jira(
