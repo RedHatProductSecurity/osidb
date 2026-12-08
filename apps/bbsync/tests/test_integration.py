@@ -10,7 +10,6 @@ from apps.bbsync.exceptions import UnsaveableFlawError
 from apps.bbsync.save import FlawBugzillaSaver
 from apps.trackers.models import JiraBugIssuetype
 from apps.trackers.tests.factories import JiraProjectFieldsFactory
-from collectors.bzimport.collectors import BugzillaTrackerCollector
 from collectors.jiraffe.collectors import JiraTrackerCollector
 from osidb.models import (
     Affect,
@@ -525,7 +524,6 @@ class TestBBSyncIntegration:
         """
         # change time on one place for easier update
         flaw_last_change_time = "2024-06-17T08:39:02Z"
-        tracker1_last_change_time = "2024-06-17T08:36:56Z"
         # TODO no mid-air collision detection
         tracker2_last_change_time = "2000-01-01T00:00:00Z"
 
@@ -555,49 +553,6 @@ class TestBBSyncIntegration:
             name="dear",
             affiliation="sir",
             from_upstream=False,
-        )
-        ps_module1 = PsModuleFactory(
-            bts_name="bugzilla",
-            bts_groups={
-                "public": ["devel"],
-                "embargoed": [
-                    "private",
-                ],
-            },
-            bts_key="Red Hat Certification Program",
-            name="rhcertification-8",
-            default_component="redhat-certification",
-            private_trackers_allowed=True,
-            default_cc=[],
-            component_cc={},
-        )
-        ps_update_stream1 = PsUpdateStreamFactory(
-            name="rhcertification-8-default",
-            ps_module=ps_module1,
-            version="1.0",
-        )
-        affect1 = AffectFactory(
-            flaw=flaw,
-            affectedness=Affect.AffectAffectedness.AFFECTED,
-            resolution=Affect.AffectResolution.DELEGATED,
-            ps_update_stream=ps_update_stream1.name,
-            ps_component="openssl",
-            impact=None,
-        )
-        tracker1 = TrackerFactory(
-            affects=[affect1],
-            bz_id="2293420",
-            embargoed=flaw.embargoed,
-            ps_update_stream=ps_update_stream1.name,
-            type=Tracker.TrackerType.BUGZILLA,
-            updated_dt=tracker1_last_change_time,
-            status="NEW",
-            # we expect the existing groups to be stored in metadata
-            meta_attr={
-                "bz_id": "2293420",
-                "groups": '["security"]',
-                "last_change_time": tracker1_last_change_time,
-            },
         )
         ps_module2 = PsModuleFactory(
             bts_name="jboss",
@@ -632,8 +587,6 @@ class TestBBSyncIntegration:
 
         assert Flaw.objects.get(uuid=flaw.uuid).is_embargoed
         assert FlawAcknowledgment.objects.get(uuid=acknowledgment.uuid).is_embargoed
-        assert Affect.objects.get(uuid=affect1.uuid).is_embargoed
-        assert Tracker.objects.get(uuid=tracker1.uuid).is_embargoed
         assert Affect.objects.get(uuid=affect2.uuid).is_embargoed
         assert Tracker.objects.get(uuid=tracker2.uuid).is_embargoed
 
@@ -686,13 +639,10 @@ class TestBBSyncIntegration:
         # explicitly reload to make sure the
         # changes happened in Bugzilla and Jira
 
-        BugzillaTrackerCollector().sync_tracker(tracker1.external_system_id)
         JiraTrackerCollector().collect(tracker2.external_system_id)
 
         assert not Flaw.objects.get(uuid=flaw.uuid).is_embargoed
         assert not FlawAcknowledgment.objects.get(uuid=acknowledgment.uuid).is_embargoed
-        assert not Affect.objects.get(uuid=affect1.uuid).is_embargoed
-        assert not Tracker.objects.get(uuid=tracker1.uuid).is_embargoed
         assert not Affect.objects.get(uuid=affect2.uuid).is_embargoed
         assert not Tracker.objects.get(uuid=tracker2.uuid).is_embargoed
 

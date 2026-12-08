@@ -1,10 +1,6 @@
-from datetime import datetime
-
 import requests
-from django.utils.timezone import make_aware
 
 from collectors.bzimport.collectors import BugzillaQuerier
-from osidb.constants import DATETIME_FMT
 from osidb.exceptions import DataInconsistencyException
 from osidb.models import Flaw
 
@@ -72,17 +68,12 @@ class BugzillaSaver(BugzillaQuerier):
 
     def update(self):
         """
-        update a bug underlying the model instance in Bugilla
-        """
-        is_flaw = isinstance(self.instance, Flaw)
+        update a bug underlying the model instance in Bugzilla
 
+        only flaws are updated in Bugzilla - Bugzilla trackers are create-only
+        (see TrackerBugzillaSaver)
+        """
         bugzilla_query_builder = self.query_builder(self.instance)
-        if not is_flaw:
-            # trackers are checked for collisions right before the update and
-            # synced back from Bugzilla afterwards by the tracker collector;
-            # flaws are synced asynchronously relying on a scheduling delay
-            # instead (see Flaw.bzsync / BZSyncManager)
-            self.check_collisions()
 
         try:
             self.bz_conn.update_bugs(
@@ -106,53 +97,12 @@ class BugzillaSaver(BugzillaQuerier):
             # reraise otherwise
             raise e
 
-        if is_flaw:
-            # flaws are not fetched back from Bugzilla, so update the
-            # meta_attr locally according to the changes
-            self.model.objects.filter(uuid=self.instance.uuid).update(
-                meta_attr=bugzilla_query_builder.meta_attr
-            )
+        # flaws are not fetched back from Bugzilla, so update the
+        # meta_attr locally according to the changes
+        self.model.objects.filter(uuid=self.instance.uuid).update(
+            meta_attr=bugzilla_query_builder.meta_attr
+        )
         return self.instance
-
-    def check_collisions(self):
-        """
-        one last preventative check that Bugzilla last_change_time
-        really corresponds to the stored one so there was no collision
-        """
-        if self.actual_last_change != self.stored_last_change:
-            raise DataInconsistencyException(
-                "Save operation based on an outdated model instance: "
-                f"Bugzilla last change time {self.actual_last_change} "
-                f"differs from OSIDB {self.stored_last_change}. "
-                "You need to wait a minute for the data refresh."
-            )
-
-    @property
-    def actual_last_change(self):
-        """
-        retrieve the actual last change timestamp from Bugzilla
-        """
-        return make_aware(
-            datetime.strptime(
-                self.get_bug_data(
-                    self.instance.bz_id, include_fields=["last_change_time"]
-                )["last_change_time"],
-                DATETIME_FMT,
-            )
-        )
-
-    @property
-    def stored_last_change(self):
-        """
-        retrieve the stored last change timestamp from DB
-        """
-        last_change_time = (
-            self.instance.meta_attr["last_change_time"]
-            if "last_change_time" in self.instance.meta_attr
-            else self.instance.meta_attr["updated_dt"]
-        )
-        # let us support multiple date formats
-        return datetime.fromisoformat(last_change_time.replace("Z", "+00:00"))
 
 
 class FlawBugzillaSaver(BugzillaSaver):
