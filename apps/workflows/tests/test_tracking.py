@@ -190,6 +190,7 @@ class TestClassificationTracking:
         flaw = FlawFactory(
             embargoed=False,
             task_key="TEST-5",
+            impact=Impact.MODERATE,
         )
         initial_count = len(flaw.classification_meta)
 

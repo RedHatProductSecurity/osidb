@@ -179,6 +179,16 @@ def flaw_dependant_update_local_updated_dt(sender, instance, **kwargs):
         flaw.save(auto_timestamps=False, raise_validation_error=False)
 
 
+@receiver(post_save, sender=Flaw)
+def add_review_label_to_new_critical_flaw(sender, instance, created, **kwargs):
+    if not created or instance.impact != Impact.CRITICAL:
+        return
+    with signal_pghistory_context(
+        "add_review_label_to_new_critical_flaw", sender=sender, instance=instance
+    ):
+        WorkflowLabel.objects.get_or_create(flaw=instance, name="review-needed")
+
+
 @receiver(post_delete, sender=FlawLabel)
 def flaw_label_delete_update_local_updated_dt(sender, instance, **kwargs):
     # only WorkflowLabel presence drives workflow classification

@@ -5,11 +5,8 @@ description: >
   to either approve or update the flaw before the trackers can be filed.
 priority: 2
 conditions:
+  - has label review-needed
   - has not label approved
-  - condition: OR
-    requirements:
-      - has label review-needed
-      - impact is critical
 states:
   - name: NEW
     description: >
