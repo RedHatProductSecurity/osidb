@@ -2,14 +2,21 @@
 Tracker model related tests
 """
 
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
+import psycopg
 import pytest
+from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import OperationalError, connection, transaction
+from django.db.transaction import TransactionManagementError
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from freezegun import freeze_time
 
 from apps.taskman.service import TaskResolution
+from osidb.core import generate_acls
 from osidb.models import Affect, BULabel, Tracker
 from osidb.tests.factories import (
     AffectFactory,
@@ -694,3 +701,219 @@ class TestTrackerRelinkAffects:
             tracker.relink_affects([affect])
 
         sync_for_flaw.assert_not_called()
+
+    def test_relink_returns_all_linked_affects(self):
+        """
+        relink_affects reports every affect it links: an affect already
+        linked to this tracker is reported as well, because a concurrent
+        sync may have re-pointed it between the snapshot and the write
+        (OSIDB-5840)
+        """
+        ps_module, ps_update_stream = self._stream()
+        stays = self._affect(ps_update_stream, ps_component="component")
+        newcomer = self._affect(ps_update_stream, ps_component="component")
+        tracker = self._tracker(ps_module, ps_update_stream, "Done", affects=[stays])
+
+        changed = tracker.relink_affects([stays, newcomer])
+
+        assert changed == {stays, newcomer}
+
+    def test_relink_returns_unlinked_and_linked_affects(self):
+        """
+        relink_affects reports affects unlinked from the tracker, i.e. those
+        previously covered but no longer in the target set, together with
+        every affect it (re)links (OSIDB-5840)
+        """
+        ps_module, ps_update_stream = self._stream()
+        kept = self._affect(ps_update_stream, ps_component="component")
+        dropped = self._affect(ps_update_stream, ps_component="component")
+        tracker = self._tracker(
+            ps_module, ps_update_stream, "Done", affects=[kept, dropped]
+        )
+
+        changed = tracker.relink_affects([kept])
+
+        assert changed == {kept, dropped}
+
+    def test_relink_returns_both_linked_and_unlinked(self):
+        """
+        a relink that swaps coverage in one call reports both directions:
+        the affect that lost the link and the affect that gained it
+        """
+        ps_module, ps_update_stream = self._stream()
+        dropped = self._affect(ps_update_stream, ps_component="component")
+        newcomer = self._affect(ps_update_stream, ps_component="component")
+        tracker = self._tracker(ps_module, ps_update_stream, "Done", affects=[dropped])
+
+        changed = tracker.relink_affects([newcomer])
+
+        assert changed == {dropped, newcomer}
+
+    def test_relink_returns_already_linked_affects(self):
+        """
+        relinking the very same links still reports them: the bulk writes
+        touch every link, so a concurrent relink cannot leave a flaw with a
+        stale classification - an unchanged classification is later skipped
+        without touching the flaw at all (OSIDB-5840)
+        """
+        ps_module, ps_update_stream = self._stream()
+        affect = self._affect(ps_update_stream, ps_component="component")
+        tracker = self._tracker(ps_module, ps_update_stream, "Done", affects=[affect])
+
+        assert tracker.relink_affects([affect]) == {affect}
+
+    def test_relink_returns_nothing_when_duplicate_declines_to_steal(self):
+        """
+        when a duplicate incoming tracker declines to steal an affect from a
+        relevant one no link changes, so nothing may be reported - the flaw
+        of that affect must not be needlessly reclassified (OSIDB-5840)
+        """
+        ps_module, ps_update_stream = self._stream()
+        affect = self._affect(ps_update_stream, ps_component="component")
+        relevant = self._tracker(ps_module, ps_update_stream, "Done", affects=[affect])
+        duplicate = self._tracker(ps_module, ps_update_stream, "Duplicate")
+
+        assert duplicate.relink_affects([affect]) == set()
+        affect.refresh_from_db()
+        assert affect.tracker == relevant
+
+    @contextmanager
+    def _flaw_lock_held_elsewhere(self, flaw):
+        """
+        hold the flaw row lock from a separate database connection the way
+        a concurrent unembargo() does: the flaw save takes FOR NO KEY
+        UPDATE on the flaw row and keeps it until its transaction commits
+        """
+        if flaw is None:
+            # no concurrent lock - the control case
+            yield
+            return
+
+        conn = psycopg.connect(**connection.get_connection_params())
+        try:
+            with conn.cursor() as cursor:
+                # see the flaw rows just like the bypass_rls fixture does
+                cursor.execute(
+                    "SELECT set_config('osidb.acl', %s, false)",
+                    [",".join(generate_acls(settings.ALL_GROUPS))],
+                )
+                cursor.execute(
+                    "SELECT uuid FROM osidb_flaw WHERE uuid = %s FOR NO KEY UPDATE",
+                    [flaw.uuid],
+                )
+                assert cursor.fetchone() is not None, "flaw invisible to the locker"
+            yield
+        finally:
+            # closing rolls back and so releases the lock
+            conn.close()
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        "lock_target",
+        ["kept", "newcomer", "dropped", None],
+    )
+    def test_relink_locks_flaws_before_writing_affects(self, lock_target):
+        """
+        the flaws of all affects whose links a relink may write - kept,
+        newly linked and unlinked alike - are locked before any affect
+        row is written: unembargo() saves the flaw first and only then
+        locks its affects, so the relink must take the flaw lock first
+        too or the two can deadlock with each other (OSIDB-5840)
+
+        the separate connection simulates the concurrent unembargo by
+        holding the flaw row lock, lock_timeout makes the relink fail
+        fast on it; with nothing locked the relink must work as before
+        """
+        ps_module, ps_update_stream = self._stream()
+        kept = self._affect(ps_update_stream)
+        newcomer = self._affect(ps_update_stream)
+        dropped = self._affect(ps_update_stream)
+        tracker = self._tracker(
+            ps_module, ps_update_stream, "Done", affects=[kept, dropped]
+        )
+        locked_flaw = {
+            "kept": kept.flaw,
+            "newcomer": newcomer.flaw,
+            "dropped": dropped.flaw,
+        }.get(lock_target)
+
+        catcher = (
+            pytest.raises(OperationalError, match="lock timeout")
+            if locked_flaw
+            else nullcontext()
+        )
+        with (
+            self._flaw_lock_held_elsewhere(locked_flaw),
+            CaptureQueriesContext(connection) as context,
+            catcher,
+            transaction.atomic(),
+        ):
+            with connection.cursor() as cursor:
+                # fail fast on the held lock instead of waiting out the
+                # deadlock detector default
+                cursor.execute("SET LOCAL lock_timeout = '250ms'")
+            tracker.relink_affects([kept, newcomer])
+
+        affect_write_queries = [
+            query["sql"]
+            for query in context.captured_queries
+            if query["sql"].startswith('UPDATE "osidb_affect"')
+        ]
+        if locked_flaw:
+            # the flaw lock is waited on strictly before any affect write
+            assert not affect_write_queries
+        else:
+            # nothing locked - the relink must behave exactly as before
+            assert affect_write_queries
+            kept.refresh_from_db()
+            newcomer.refresh_from_db()
+            dropped.refresh_from_db()
+            assert kept.tracker == tracker
+            assert newcomer.tracker == tracker
+            assert dropped.tracker is None
+
+    def test_relink_flaw_lock_query_runs_before_affect_writes(self):
+        """
+        the flaw lock is taken by a single FOR NO KEY UPDATE query ordered
+        by pk - matching the lock mode of the concurrent unembargo() flaw
+        save and keeping concurrent relinks sharing flaws deadlock-free -
+        and it is issued before the first affect link write
+        """
+        ps_module, ps_update_stream = self._stream()
+        newcomer = self._affect(ps_update_stream)
+        tracker = self._tracker(ps_module, ps_update_stream, "Done")
+
+        with CaptureQueriesContext(connection) as context:
+            tracker.relink_affects([newcomer])
+
+        lock_indexes = [
+            index
+            for index, query in enumerate(context.captured_queries)
+            if "FOR NO KEY UPDATE" in query["sql"]
+        ]
+        affect_write_indexes = [
+            index
+            for index, query in enumerate(context.captured_queries)
+            if query["sql"].startswith('UPDATE "osidb_affect"')
+        ]
+        assert len(lock_indexes) == 1
+        lock_query = context.captured_queries[lock_indexes[0]]["sql"]
+        assert 'FROM "osidb_flaw"' in lock_query
+        assert "ORDER BY" in lock_query
+        assert affect_write_indexes
+        assert affect_write_indexes[0] > lock_indexes[0]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_relink_outside_transaction_is_rejected(self):
+        """
+        relink_affects must be called inside a transaction - its flaw
+        locking query cannot run outside one; both sync_manager callers
+        wrap it in transaction.atomic() and an accidental bare call must
+        fail loudly instead of writing links without the lock
+        """
+        ps_module, ps_update_stream = self._stream()
+        affect = self._affect(ps_update_stream)
+        tracker = self._tracker(ps_module, ps_update_stream, "Done")
+
+        with pytest.raises(TransactionManagementError):
+            tracker.relink_affects([affect])
