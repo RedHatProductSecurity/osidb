@@ -22,6 +22,7 @@ from apps.ace.constants import (
     LABEL_AUTO_REJECTED,
     LABEL_MANUAL_TRIAGE,
     LABEL_POTENTIAL_REJECTION,
+    LABEL_REVIEW_NEEDED,
     NEWTOPIA_ECOSYSTEMS,
 )
 from apps.ace.osv_ranges import (
@@ -853,6 +854,52 @@ def _write_flaw_assist_meta(flaw: Flaw, workflow: str, data: dict) -> None:
     flaw.assist_meta = assist_meta
 
 
+def _maybe_route_to_review(flaw_id: str) -> None:
+    """
+    route a flaw to the REVIEW workflow when MANUAL but Hummingbird-only
+
+    ACE and Hummingbird run independently so at the end of each we check
+
+    - the Hummingbird fallback created at least one affect
+    - no regular (non-Hummingbird) affect exists
+    - the flaw is in the MANUAL workflow
+
+    When all conditions hold the flaw is sent to the REVIEW workflow explicitly.
+    The reason is that otherwise the Hummingbird special handling would resolve
+    the affects and create the trackers automatically and the flaw would classify
+    directly to the DONE state of the MANUAL workflow without a human intervention.
+    In MANUAL workflow there is a reason for a human so (s)he must not be avoided.
+    """
+    flaw = Flaw.objects.get(uuid=flaw_id)
+
+    if flaw.workflow_name != "MANUAL":
+        return
+
+    if not flaw.affects.hummingbird().exists():
+        # No Hummingbird affects, so there is no fallback to review.
+        return
+
+    if flaw.affects.not_hummingbird().exists():
+        # Regular (non-Hummingbird) affects exist, so ACE did not fail to fill.
+        return
+
+    _apply_label(
+        flaw,
+        LABEL_REVIEW_NEEDED,
+        reason=(
+            "Routing the flaw with Hummingbird-only affects from the MANUAL "
+            "to the REVIEW workflow not to skip the human in the loop by the "
+            "Hummingbird special handling - it would make it DONE otherwise."
+        ),
+    )
+    logger.info(
+        "Applied %s label to flaw=%s: ACE failed (flagged for MANUAL) and only "
+        "Hummingbird fallback affects were created",
+        LABEL_REVIEW_NEEDED,
+        flaw_id,
+    )
+
+
 def _query_newtopia(
     flaw_component: str,
     ps_modules: list[str],
@@ -1265,6 +1312,10 @@ def qualify_flaw_for_ace(flaw_id: str) -> None:
         for pre_filter in pending:
             _apply_label(flaw, pre_filter.label, reason=pre_filter.reason)
     logger.info("ACE qualification labels=%s for flaw=%s", labels, flaw_id)
+
+    # qualification may have moved the flaw to MANUAL so re-route Hummingbird-only
+    # flaw to REVIEW (no-op otherwise) so it cannot silently auto-resolve to DONE
+    _maybe_route_to_review(flaw_id)
 
 
 def _ace_qualified(flaw: Flaw, labels: list[str]) -> None:
@@ -1876,6 +1927,7 @@ def sync_flaw_affects_from_newcli(
         )
         for key, value in special.items():
             totals[key] = totals.get(key, 0) + value
+        _maybe_route_to_review(flaw_id)
         return totals
 
     if not components:
@@ -1972,6 +2024,7 @@ def sync_flaw_affects_from_newcli(
         components,
         totals,
     )
+    _maybe_route_to_review(flaw_id)
     return totals
 
 
@@ -2034,47 +2087,55 @@ def sync_hummingbird_affects(flaw_id: str, trigger: str = "unknown") -> dict[str
     aegis_ecosystems = _aegis_ecosystems(flaw)
     query_log: list[dict] = []
 
-    for flaw_component in components:
-        component_lower = flaw_component.strip().lower()
+    # A per-component query can raise after an earlier component has already
+    # committed its affects in its own transaction (see
+    # _sync_hummingbird_affects_from_results). Route to REVIEW before re-raising
+    # so a MANUAL flaw left Hummingbird-only cannot silently auto-classify to DONE.
+    try:
+        for flaw_component in components:
+            component_lower = flaw_component.strip().lower()
 
-        # Blocklist check - skip this component if blocklisted, but continue processing others
-        block = BlocklistEntry.objects.filter(name=component_lower).first()
-        if block:
-            logger.info(
-                "Hummingbird: skipping blocklisted component %r for flaw=%s (reason: %s)",
-                flaw_component,
-                flaw_id,
-                block.reason,
-            )
-            totals["blocklisted"] += 1
-            continue
-
-        # Determine ecosystem
-        ecosystems = _resolve_ecosystems(
-            flaw_component, component_ecosystems, aegis_ecosystems
-        )
-
-        # Resolve component name
-        resolved, _ = _resolve_component(flaw_component)
-
-        for ecosystem in ecosystems:
-            for resolved_name in resolved:
-                results = _query_newtopia(
-                    resolved_name,
-                    hummingbird_ps_modules,
-                    ecosystem=ecosystem,
-                    query_log=query_log,
-                )
-                stats = _sync_hummingbird_affects_from_results(
-                    flaw,
-                    results,
+            # Blocklist check - skip this component if blocklisted, but continue processing others
+            block = BlocklistEntry.objects.filter(name=component_lower).first()
+            if block:
+                logger.info(
+                    "Hummingbird: skipping blocklisted component %r for flaw=%s (reason: %s)",
                     flaw_component,
-                    ecosystem=ecosystem,
-                    upstream_purls=upstream_purls,
-                    resolved_name=resolved_name,
+                    flaw_id,
+                    block.reason,
                 )
-                for key in stats:
-                    totals[key] += stats[key]
+                totals["blocklisted"] += 1
+                continue
+
+            # Determine ecosystem
+            ecosystems = _resolve_ecosystems(
+                flaw_component, component_ecosystems, aegis_ecosystems
+            )
+
+            # Resolve component name
+            resolved, _ = _resolve_component(flaw_component)
+
+            for ecosystem in ecosystems:
+                for resolved_name in resolved:
+                    results = _query_newtopia(
+                        resolved_name,
+                        hummingbird_ps_modules,
+                        ecosystem=ecosystem,
+                        query_log=query_log,
+                    )
+                    stats = _sync_hummingbird_affects_from_results(
+                        flaw,
+                        results,
+                        flaw_component,
+                        ecosystem=ecosystem,
+                        upstream_purls=upstream_purls,
+                        resolved_name=resolved_name,
+                    )
+                    for key in stats:
+                        totals[key] += stats[key]
+    except Exception:
+        _maybe_route_to_review(flaw_id)  # route before re-raising the original error
+        raise
 
     if query_log:
         _write_flaw_assist_meta(
@@ -2093,4 +2154,5 @@ def sync_hummingbird_affects(flaw_id: str, trigger: str = "unknown") -> dict[str
         components,
         totals,
     )
+    _maybe_route_to_review(flaw_id)
     return totals
