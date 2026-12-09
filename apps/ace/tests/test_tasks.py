@@ -27,6 +27,7 @@ from apps.ace.constants import (
     LABEL_AUTO_REJECTED,
     LABEL_MANUAL_TRIAGE,
     LABEL_POTENTIAL_REJECTION,
+    LABEL_REVIEW_NEEDED,
 )
 from apps.ace.tasks import (
     PreFilterAction,
@@ -43,6 +44,7 @@ from osidb.models import Flaw, Impact
 from osidb.models.affect import Affect, NotAffectedJustification
 from osidb.models.flaw.label import WorkflowLabel
 from osidb.tests.factories import (
+    AffectFactory,
     FlawFactory,
     PsModuleFactory,
     PsUpdateStreamFactory,
@@ -5806,3 +5808,126 @@ def test_sync_moderate_empty_downstream_catalog_keeps_component_search(
 
     assert [terms for terms, _ in search_calls] == [["openssl"]]
     assert stats["created"] == 1
+
+
+def _setup_hummingbird_stream():
+    """Create the HUM module/stream so affects on it are recognized as Hummingbird.
+
+    ``Affect.is_hummingbird`` resolves via ``ps_update_stream`` -> module
+    ``bts_key == "HUM"``, which the REVIEW routing relies on.
+    """
+    module = PsModuleFactory(name="hummingbird-1", bts_key="HUM")
+    PsUpdateStreamFactory(name="hummingbird-1", ps_module=module)
+
+
+def test_review_needed_applied_for_manual_flaw_with_only_hummingbird_affects(
+    monkeypatch, ace_enabled, urllib3_results, mock_querier
+):
+    """MANUAL flaw whose only affects are Hummingbird ones -> review-needed label."""
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    _setup_hummingbird_stream()
+    flaw = FlawFactory(
+        components=["urllib3"],
+        embargoed=False,
+        workflow_name="MANUAL",
+        workflow_state="TRIAGE",
+    )
+
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"urllib3": urllib3_results})
+    )
+    sync_hummingbird_affects(str(flaw.uuid))
+
+    assert flaw.affects.count() == len(urllib3_results)
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_REVIEW_NEEDED).exists()
+
+
+def test_review_needed_not_applied_for_non_manual_flaw(
+    monkeypatch, ace_enabled, urllib3_results, mock_querier
+):
+    """Flaw not in MANUAL (legitimate Hummingbird-only) -> no REVIEW routing.
+
+    This is the "rightfully only Hummingbird affects" case: ACE did not fail (the
+    flaw is not in MANUAL), it simply found nothing downstream beyond Hummingbird,
+    so the flaw should finalize normally rather than wait for human approval.
+    """
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    _setup_hummingbird_stream()
+    flaw = FlawFactory(
+        components=["urllib3"],
+        embargoed=False,
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+    )
+
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"urllib3": urllib3_results})
+    )
+    sync_hummingbird_affects(str(flaw.uuid))
+
+    assert flaw.affects.count() == len(urllib3_results)
+    assert not WorkflowLabel.objects.filter(
+        flaw=flaw, name=LABEL_REVIEW_NEEDED
+    ).exists()
+
+
+def test_review_needed_not_applied_when_regular_affect_exists(
+    monkeypatch, ace_enabled, urllib3_results, mock_querier
+):
+    """MANUAL flaw that also has a regular affect -> no REVIEW routing."""
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    _setup_hummingbird_stream()
+    flaw = FlawFactory(
+        components=["urllib3"],
+        embargoed=False,
+        workflow_name="MANUAL",
+        workflow_state="TRIAGE",
+    )
+    # A pre-existing regular (non-Hummingbird) affect means ACE did not fail to fill.
+    AffectFactory(flaw=flaw)
+
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"urllib3": urllib3_results})
+    )
+    sync_hummingbird_affects(str(flaw.uuid))
+
+    assert flaw.affects.count() == len(urllib3_results) + 1
+    assert not WorkflowLabel.objects.filter(
+        flaw=flaw, name=LABEL_REVIEW_NEEDED
+    ).exists()
+
+
+@pytest.mark.enable_signals
+def test_review_needed_moves_manual_flaw_to_review_end_to_end(
+    monkeypatch, ace_enabled, urllib3_results, mock_querier
+):
+    """End to end: a MANUAL flaw with only Hummingbird affects ends up in REVIEW.
+
+    With signals (and therefore workflow classification) active, applying
+    manual-triage puts the flaw in MANUAL; the Hummingbird task then fills, routes,
+    and the resulting review-needed label reclassifies the flaw into REVIEW.
+    """
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    _setup_hummingbird_stream()
+    flaw = FlawFactory(
+        components=["urllib3"],
+        embargoed=False,
+        task_key="TASK-REVIEW-ACE",
+        impact=Impact.MODERATE,
+    )
+    WorkflowLabel.objects.create(flaw=flaw, name=LABEL_MANUAL_TRIAGE)
+    flaw.refresh_from_db()
+    assert flaw.workflow_name == "MANUAL"
+
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"urllib3": urllib3_results})
+    )
+    sync_hummingbird_affects(str(flaw.uuid))
+
+    flaw.refresh_from_db()
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_REVIEW_NEEDED).exists()
+    assert flaw.workflow_name == "REVIEW"

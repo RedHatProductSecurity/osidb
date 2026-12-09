@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build embeds several copies of the component any in-range copy wins. Version
   comparison now uses the range engine from lib-newtopia 1.2.0+ instead of the
   vendored `apps/ace/version.py` (OSIDB-5947)
+- route Hummingbird-only flaws from MANUAL to REVIEW to prevent unintended auto-DONE (OSIDB-5932)
 
 ## [5.24.0] - 2026-12-07
 ### Added
