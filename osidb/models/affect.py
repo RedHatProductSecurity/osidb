@@ -153,6 +153,34 @@ class AffectV1Manager(TrackingMixinManager):
         )
 
 
+def hummingbird_ps_update_stream_names():
+    """
+    PS update stream names belonging to the HUM project
+    (to be consistent with Affect.is_hummingbird)
+    """
+    return PsUpdateStream.objects.filter(ps_module__bts_key="HUM").values_list(
+        "name", flat=True
+    )
+
+
+class AffectQuerySet(AffectQuerySetExploitExtension):
+    """
+    the exploit-report queries plus general Affect filters
+    """
+
+    def hummingbird(self):
+        """
+        only affects targeting the Hummingbird
+        """
+        return self.filter(ps_update_stream__in=hummingbird_ps_update_stream_names())
+
+    def not_hummingbird(self):
+        """
+        exclude affects targeting the Hummingbird
+        """
+        return self.exclude(ps_update_stream__in=hummingbird_ps_update_stream_names())
+
+
 @pghistory.track(
     pghistory.InsertEvent(),
     pghistory.UpdateEvent(),
@@ -294,7 +322,7 @@ class Affect(
         ]
 
     # objects = AffectManager()
-    objects = AffectManager.from_queryset(AffectQuerySetExploitExtension)()
+    objects = AffectManager.from_queryset(AffectQuerySet)()
 
     def __str__(self):
         return str(self.uuid)
