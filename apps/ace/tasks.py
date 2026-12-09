@@ -2083,47 +2083,55 @@ def sync_hummingbird_affects(flaw_id: str, trigger: str = "unknown") -> dict[str
     aegis_ecosystems = _aegis_ecosystems(flaw)
     query_log: list[dict] = []
 
-    for flaw_component in components:
-        component_lower = flaw_component.strip().lower()
+    # A per-component query can raise after an earlier component has already
+    # committed its affects in its own transaction (see
+    # _sync_hummingbird_affects_from_results). Route to REVIEW before re-raising
+    # so a MANUAL flaw left Hummingbird-only cannot silently auto-classify to DONE.
+    try:
+        for flaw_component in components:
+            component_lower = flaw_component.strip().lower()
 
-        # Blocklist check - skip this component if blocklisted, but continue processing others
-        block = BlocklistEntry.objects.filter(name=component_lower).first()
-        if block:
-            logger.info(
-                "Hummingbird: skipping blocklisted component %r for flaw=%s (reason: %s)",
-                flaw_component,
-                flaw_id,
-                block.reason,
-            )
-            totals["blocklisted"] += 1
-            continue
-
-        # Determine ecosystem
-        ecosystems = _resolve_ecosystems(
-            flaw_component, component_ecosystems, aegis_ecosystems
-        )
-
-        # Resolve component name
-        resolved, _ = _resolve_component(flaw_component)
-
-        for ecosystem in ecosystems:
-            for resolved_name in resolved:
-                results = _query_newtopia(
-                    resolved_name,
-                    hummingbird_ps_modules,
-                    ecosystem=ecosystem,
-                    query_log=query_log,
-                )
-                stats = _sync_hummingbird_affects_from_results(
-                    flaw,
-                    results,
+            # Blocklist check - skip this component if blocklisted, but continue processing others
+            block = BlocklistEntry.objects.filter(name=component_lower).first()
+            if block:
+                logger.info(
+                    "Hummingbird: skipping blocklisted component %r for flaw=%s (reason: %s)",
                     flaw_component,
-                    ecosystem=ecosystem,
-                    upstream_purls=upstream_purls,
-                    resolved_name=resolved_name,
+                    flaw_id,
+                    block.reason,
                 )
-                for key in stats:
-                    totals[key] += stats[key]
+                totals["blocklisted"] += 1
+                continue
+
+            # Determine ecosystem
+            ecosystems = _resolve_ecosystems(
+                flaw_component, component_ecosystems, aegis_ecosystems
+            )
+
+            # Resolve component name
+            resolved, _ = _resolve_component(flaw_component)
+
+            for ecosystem in ecosystems:
+                for resolved_name in resolved:
+                    results = _query_newtopia(
+                        resolved_name,
+                        hummingbird_ps_modules,
+                        ecosystem=ecosystem,
+                        query_log=query_log,
+                    )
+                    stats = _sync_hummingbird_affects_from_results(
+                        flaw,
+                        results,
+                        flaw_component,
+                        ecosystem=ecosystem,
+                        upstream_purls=upstream_purls,
+                        resolved_name=resolved_name,
+                    )
+                    for key in stats:
+                        totals[key] += stats[key]
+    except Exception:
+        _maybe_route_to_review(flaw_id)  # route before re-raising the original error
+        raise
 
     if query_log:
         _write_flaw_assist_meta(

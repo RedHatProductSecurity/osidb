@@ -5931,3 +5931,53 @@ def test_review_needed_moves_manual_flaw_to_review_end_to_end(
     flaw.refresh_from_db()
     assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_REVIEW_NEEDED).exists()
     assert flaw.workflow_name == "REVIEW"
+
+
+def test_review_needed_applied_after_partial_hummingbird_sync_failure(
+    monkeypatch, ace_enabled, urllib3_results
+):
+    """Routing must run even when a later component's query raises mid-sync.
+
+    Component "urllib3" commits Hummingbird affects in its own transaction, then
+    the query for component "boom" raises. Those committed affects resolve without
+    a tracker, so a MANUAL flaw left unrouted can auto-classify to DONE. The REVIEW
+    routing check must therefore still run on the partial-failure path, while the
+    original exception is preserved.
+    """
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    _setup_hummingbird_stream()
+    flaw = FlawFactory(
+        components=["urllib3", "boom"],
+        embargoed=False,
+        workflow_name="MANUAL",
+        workflow_state="TRIAGE",
+    )
+
+    def _search(terms, **kwargs):
+        component = terms[0]
+        if component == "boom":
+            raise RuntimeError("newtopia query failed for boom")
+        qs = MagicMock()
+        filtered_qs = MagicMock()
+        filtered_qs.all.return_value = urllib3_results
+        filtered_qs.filter.return_value = filtered_qs
+        filtered_qs.exclude.return_value = filtered_qs
+        filtered_qs.deduplicate.return_value = filtered_qs
+        qs.filter.return_value = filtered_qs
+        return qs
+
+    querier = MagicMock()
+    querier.return_value.search.side_effect = _search
+    monkeypatch.setattr("apps.ace.tasks.NewtopiaQuerier", querier)
+
+    # The original synchronization error must still surface.
+    with pytest.raises(RuntimeError, match="newtopia query failed for boom"):
+        sync_hummingbird_affects(str(flaw.uuid))
+
+    # The first component's affects were committed before the failure, leaving the
+    # flaw Hummingbird-only.
+    assert flaw.affects.hummingbird().exists()
+    assert not flaw.affects.not_hummingbird().exists()
+    # Routing must still have run, so the MANUAL flaw cannot silently reach DONE.
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_REVIEW_NEEDED).exists()
