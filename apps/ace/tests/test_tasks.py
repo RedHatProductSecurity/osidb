@@ -5981,3 +5981,72 @@ def test_review_needed_applied_after_partial_hummingbird_sync_failure(
     assert not flaw.affects.not_hummingbird().exists()
     # Routing must still have run, so the MANUAL flaw cannot silently reach DONE.
     assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_REVIEW_NEEDED).exists()
+
+
+class _FakeManualTriageKernelSettings:
+    """AffectSettings double routing the ``kernel`` component to manual triage."""
+
+    chromium_components: list = []
+    manual_triage_components = {"kernel": []}
+
+
+@pytest.mark.enable_signals
+def test_review_needed_applied_when_qualification_moves_flaw_to_manual(monkeypatch):
+    """Qualification moving a Hummingbird-only flaw to MANUAL must re-check routing.
+
+    Event order that bypasses the approval gate:
+      1. Hummingbird finishes while the flaw is not yet MANUAL, so the routing
+         check inside the Hummingbird task returns early and applies no label.
+         The flaw is left with only Hummingbird affects (modelled here by
+         creating them directly).
+      2. qualify_flaw_for_ace later applies manual-triage, moving the flaw to
+         MANUAL. That label does not enqueue ACE (apps/ace/signals.py only
+         enqueues on auto-affects), and the ACE task's workflow gate would refuse
+         a MANUAL flaw anyway, so neither sync task re-runs routing.
+
+    The Hummingbird-only flaw would then sit in MANUAL without the review-needed
+    gate and could auto-classify to DONE. Routing must therefore also run after
+    manual qualification.
+    """
+    from apps.ace.tasks import qualify_flaw_for_ace
+
+    _setup_hummingbird_stream()
+    # CWE and cve_description keep the flaw out of the NEW state so it is ACE
+    # eligible (a DEFAULT, non-terminal state) when qualification runs.
+    flaw = FlawFactory(
+        components=["kernel"],
+        embargoed=False,
+        task_key="TASK-REVIEW-QUALIFY",
+        impact=Impact.MODERATE,
+        cwe_id="CWE-79",
+        cve_description="Some description",
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+    )
+    # Hummingbird ran earlier (flaw not MANUAL then): only Hummingbird affects exist.
+    AffectFactory(
+        flaw=flaw,
+        ps_module="hummingbird-1",
+        ps_update_stream="hummingbird-1",
+        affectedness=Affect.AffectAffectedness.AFFECTED,
+        resolution=Affect.AffectResolution.DELEGATED,
+    )
+    flaw.refresh_from_db()
+    assert flaw.affects.hummingbird().exists()
+    assert not flaw.affects.not_hummingbird().exists()
+    assert flaw.workflow_name != "MANUAL"
+    assert not WorkflowLabel.objects.filter(
+        flaw=flaw, name=LABEL_REVIEW_NEEDED
+    ).exists()
+
+    # Qualification routes "kernel" to manual triage -> the flaw becomes MANUAL.
+    monkeypatch.setattr(
+        "apps.ace.tasks.AffectSettings", _FakeManualTriageKernelSettings
+    )
+    qualify_flaw_for_ace(str(flaw.uuid))
+
+    flaw.refresh_from_db()
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
+    # Routing must have run at qualification, so the flaw cannot silently reach DONE.
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_REVIEW_NEEDED).exists()
+    assert flaw.workflow_name == "REVIEW"

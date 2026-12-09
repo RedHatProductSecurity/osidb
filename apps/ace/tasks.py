@@ -1313,6 +1313,10 @@ def qualify_flaw_for_ace(flaw_id: str) -> None:
             _apply_label(flaw, pre_filter.label, reason=pre_filter.reason)
     logger.info("ACE qualification labels=%s for flaw=%s", labels, flaw_id)
 
+    # qualification may have moved the flaw to MANUAL so re-route Hummingbird-only
+    # flaw to REVIEW (no-op otherwise) so it cannot silently auto-resolve to DONE
+    _maybe_route_to_review(flaw_id)
+
 
 def _ace_qualified(flaw: Flaw, labels: list[str]) -> None:
     _write_flaw_assist_meta(flaw, "ace_qualified", {"labels": labels})
