@@ -45,3 +45,18 @@ testrunner.krb5-auth:
 	$(compose) exec testrunner tox -e krb5-auth
 testrunner.rls:
 	$(compose) exec testrunner tox -e rls
+
+
+#***********************************
+### Run the ACE tests that exercise the real lib-newtopia version engine
+### (skipped unless lib-newtopia is installed in the testrunner container;
+### see "Testing ACE with lib-newtopia" in docs/developer/DEVELOP.md)
+#***********************************
+.PHONY: testrunner.ace-version-engine
+testrunner.ace-version-engine:
+	$(compose) exec testrunner uv sync --frozen --active --inexact
+	$(compose) exec \
+		-e DJANGO_SETTINGS_MODULE=config.settings_local \
+		-e DJANGO_SECRET_KEY=local \
+		-e OSIDB_DEBUG=1 \
+		testrunner python -m pytest apps/ace/tests -m real_newtopia --ace-require-newtopia -rs

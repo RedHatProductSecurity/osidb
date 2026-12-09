@@ -1,0 +1,184 @@
+"""Test doubles for the lib_newtopia version-comparison surface.
+
+``lib_newtopia`` is an internal package that public CI and the default
+testrunner image cannot install, so the ACE tests must run without it.
+The doubles in this module replace the comparison entry points imported
+by ``apps.ace.tasks``:
+
+* :class:`StubOsvStatus` mirrors the ``OsvStatus`` enum shape.
+* :class:`ScriptedVersionRangeEvaluator` records what ACE hands to
+  ``VersionRangeEvaluator`` — the range expression, the component names,
+  the ecosystem and every evaluated result row — and answers with the
+  verdict a test scripted for the row's purl.
+* :func:`scripted_result_version_candidates` and
+  :func:`scripted_extract_upstream_version` feed the sibling ``versions``
+  list membership path with explicit values.
+
+Every double fails loudly when a test forgets to script a value, so a
+test can never pass silently while ranging versions it did not decide.
+The failure signal deliberately cannot be swallowed by the production
+error handling: several paths in ``apps.ace.tasks`` catch ``Exception``
+around version comparison so that a bad range degrades to a skipped hit
+with a manual-triage label instead of a crashed sync, and a plain
+``AssertionError`` raised here would be silently converted into exactly
+that, letting the test pass (see :func:`_fail_test`).
+The doubles intentionally do not re-implement the engine: the real
+semantics — and the correspondence between these doubles and the library
+surface they replace (enum members, callable signatures) — are verified
+by ``test_version_engine.py``, which runs only where lib_newtopia is
+installed (see "Testing ACE with lib-newtopia" in
+``docs/developer/DEVELOP.md``).
+"""
+
+import enum
+from types import SimpleNamespace
+from typing import Any, NoReturn
+
+import pytest
+
+
+def _fail_test(message: str) -> NoReturn:
+    """Fail the test with a signal production code cannot swallow.
+
+    The ranging and catalog-save paths in ``apps.ace.tasks`` catch
+    ``Exception`` around version comparison (``_sync_downstream_affects``
+    and ``_sync_downstream_catalog``), so a plain ``AssertionError`` from
+    a double would be caught there and degraded to a skipped hit with a
+    manual-triage label — the test would still pass. ``pytest.fail``
+    raises ``Failed``, which derives from ``BaseException`` and therefore
+    reaches pytest through those handlers.
+    """
+    pytest.fail(message)
+
+
+class StubOsvStatus(str, enum.Enum):
+    """Contract-faithful stand-in for lib_newtopia's OsvStatus."""
+
+    AFFECTED = "affected"
+    NOT_AFFECTED = "not_affected"
+    UNKNOWN = "unknown"
+    NO_MATCH = "no_match"  # no upstream_purls entry matched the component
+    NO_RANGE = "no_range"  # matched entry has no meaningful range expression
+    NO_VERSION = "no_version"  # result purl carries no version to compare
+
+
+class StubDownstreamCatalogQueryError(Exception):
+    """Stand-in for lib_newtopia's DownstreamCatalogQueryError sentinel."""
+
+
+def unpatched_querier(*_args: Any, **_kwargs: Any) -> NoReturn:
+    """Loud failure for tests that run the task without a querier double."""
+    _fail_test(
+        "apps.ace.tasks.NewtopiaQuerier is not patched: monkeypatch it before "
+        "running the task (see the mock_querier fixture)"
+    )
+
+
+class ScriptedVersionRangeEvaluator:
+    """Stand-in for lib_newtopia's ``VersionRangeEvaluator``.
+
+    Records the range expression, component names and ecosystem ACE hands
+    over plus every result row evaluated, and returns the verdict scripted
+    for each row's purl via :meth:`VersionRangeScript.set_verdict`.
+    Evaluating a row without a scripted verdict fails the test.
+    """
+
+    def __init__(
+        self,
+        range_expr: str,
+        *,
+        component: str | list[str] = "",
+        ecosystems: str = "",
+    ) -> None:
+        self.range_expr = range_expr
+        self.component = component
+        self.ecosystems = ecosystems
+        self.evaluated: list[Any] = []
+        script.evaluators.append(self)
+
+    def evaluate(self, result: Any) -> SimpleNamespace:
+        """Answer with the scripted verdict for this result row's purl."""
+        self.evaluated.append(result)
+        purl = (getattr(result, "purls", None) or [None])[0]
+        try:
+            status, version = script.verdicts[purl]
+        except KeyError:
+            _fail_test(
+                f"no scripted version-range verdict for result purl {purl!r}: "
+                "script one with ace_enabled.set_verdict(...) or patch "
+                "apps.ace.tasks._osv_version_status"
+            )
+        return SimpleNamespace(status=status, version=version)
+
+
+def scripted_result_version_candidates(
+    result: Any, component: str | list[str] = "", ecosystems: str = ""
+) -> list[SimpleNamespace]:
+    """Stand-in for lib_newtopia's ``result_version_candidates``.
+
+    Returns the candidates scripted for the row's purl via
+    :meth:`VersionRangeScript.set_candidates`. Requesting candidates for a
+    row without a scripted list fails the test.
+    """
+    purl = (getattr(result, "purls", None) or [None])[0]
+    script.candidate_calls.append((purl, component))
+    try:
+        specs = script.candidates[purl]
+    except KeyError:
+        _fail_test(
+            f"no scripted version candidates for result purl {purl!r}: "
+            "script them with ace_enabled.set_candidates(...)"
+        )
+    return [
+        SimpleNamespace(version=version, ecosystem=ecosystem, source="stub", name="")
+        for version, ecosystem in specs
+    ]
+
+
+def scripted_extract_upstream_version(
+    version_str: str | None, ecosystem: str = ""
+) -> str | None:
+    """Stand-in for lib_newtopia's ``extract_upstream_version``.
+
+    Unscripted versions are returned unchanged. Script an explicit mapping
+    with :meth:`VersionRangeScript.set_extraction` when a test relies on a
+    normalization the real engine performs (RPM epoch/release stripping,
+    npm ``v`` prefixes, ...); the normalization itself is covered by
+    ``test_version_engine.py``.
+    """
+    return script.extractions.get((version_str, ecosystem), version_str)
+
+
+class VersionRangeScript:
+    """Per-test state shared by the doubles in this module.
+
+    The ``ace_enabled`` fixture swaps a fresh instance into this module
+    (restoring the previous one afterwards), so no state leaks between
+    tests. The doubles are only ever installed by that fixture, so the
+    module-level default below never accumulates state.
+    """
+
+    def __init__(self) -> None:
+        self.evaluators: list[ScriptedVersionRangeEvaluator] = []
+        self.verdicts: dict[str, tuple[StubOsvStatus, str | None]] = {}
+        self.candidate_calls: list[tuple[str | None, str | list[str]]] = []
+        self.candidates: dict[str, list[tuple[str, str]]] = {}
+        self.extractions: dict[tuple[str, str], str] = {}
+
+    def set_verdict(
+        self, purl: str, status: StubOsvStatus, version: str | None = None
+    ) -> None:
+        """Script the range-evaluation verdict of the result row with ``purl``."""
+        self.verdicts[purl] = (status, version)
+
+    def set_candidates(self, purl: str, candidates: list[tuple[str, str]]) -> None:
+        """Script the ``(version, ecosystem)`` candidates of the row with ``purl``."""
+        self.candidates[purl] = list(candidates)
+
+    def set_extraction(self, version: str, ecosystem: str, upstream: str) -> None:
+        """Script one ``extract_upstream_version`` normalization."""
+        self.extractions[(version, ecosystem)] = upstream
+
+
+# Module-level binding swapped in (and restored) by the ace_enabled fixture.
+script = VersionRangeScript()

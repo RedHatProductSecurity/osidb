@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+### Fixed
+- ACE ranges affects only by versions of the queried component, so a build that
+  merely bundles it (an RPM src package, a container image, a product ZIP) is no
+  longer marked NOTAFFECTED by the build's own out-of-range version, and when a
+  build embeds several copies of the component any in-range copy wins. Version
+  comparison now uses the range engine from lib-newtopia 1.2.0+ instead of the
+  vendored `apps/ace/version.py` (OSIDB-5947)
 
 ## [5.24.0] - 2026-12-07
 ### Added

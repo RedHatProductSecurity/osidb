@@ -6,7 +6,7 @@ ACE is a self-contained Django app within [OSIDB](https://github.com/RedHatProdu
 
 * **Accurate affects, automatically** — leverage `lib_newtopia`'s product-definition awareness to populate affects without manual analyst work.
 * **Self-contained** — all ACE logic (Celery tasks, Django signals, configuration) lives in this app; nothing ACE-specific leaks into the `osidb` core.
-* **Optional dependency** — `lib_newtopia` is an internal package not available on PyPI. If it is not installed the Celery task is a no-op and logs a warning; OSIDB continues to operate normally without it.
+* **Optional dependency** — `lib_newtopia` is an internal package not available on PyPI. If it is not installed the Celery task is a no-op and logs a warning; OSIDB continues to operate normally without it. Version comparison (OSV ranging) uses the version range engine shipped in `lib_newtopia` 1.2.0+, so the image must install `lib-newtopia>=1.2.0` for ranging to work. Comparable versions are selected with the library's `VersionRangeEvaluator`: only versions that belong to the queried component are compared, so a parent build PURL (an RPM src package, a container image, a product ZIP) that merely bundles the component is never ranged by the parent build's version.
 * **Configurable scope** — the set of PS modules targeted by auto-creation is controlled at runtime via environment variables (see [Configuration](#configuration)).
 * **Idempotent** — running the task more than once for the same flaw and component never creates duplicate affects; existing `(ps_update_stream, ps_component)` pairs are silently skipped.
 * **Opt-in** — disabled by default; operators enable it by setting `OSIDB_AFFECTS_AUTO_CREATE=true`.
@@ -59,6 +59,16 @@ podman compose up --build
 
 If `PRODSEC_PYPI_INDEX_URL` is not set the image is built without `lib_newtopia` and ACE
 runs as a no-op (the task returns `{"skipped_reason": "lib_newtopia not installed"}`).
+
+### Testing against the real library
+
+The ACE unit tests run without `lib_newtopia` (public CI cannot install it): the
+`ace_enabled` fixture replaces the version comparison engine with scripted test
+doubles. `apps/ace/tests/test_version_engine.py` verifies the real engine instead
+and is skipped where the library is missing — see
+[Testing ACE with lib-newtopia](../../docs/developer/DEVELOP.md#testing-ace-with-lib-newtopia)
+in the developer guide for how to install the package into the testrunner
+container and run that suite locally (e.g. via `make testrunner.ace-version-engine`).
 
 ## Configuration
 

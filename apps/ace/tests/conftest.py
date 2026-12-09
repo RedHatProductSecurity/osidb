@@ -5,6 +5,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from apps.ace.tests import version_stubs
+from apps.ace.tests.version_stubs import (
+    ScriptedVersionRangeEvaluator,
+    StubDownstreamCatalogQueryError,
+    StubOsvStatus,
+    VersionRangeScript,
+    scripted_extract_upstream_version,
+    scripted_result_version_candidates,
+    unpatched_querier,
+)
 from osidb.tests.factories import PsUpdateStreamFactory
 
 
@@ -118,11 +128,39 @@ def mock_querier():
 
 @pytest.fixture
 def ace_enabled(monkeypatch):
-    """Patch HAS_LIB_NEWTOPIA=True so the task does not short-circuit."""
+    """Run the ACE task without requiring lib_newtopia.
+
+    The version comparison engine shipped in lib_newtopia is replaced by
+    the scripted doubles from apps.ace.tests.version_stubs, so the task
+    flow is testable in every environment (the library is internal-only
+    and absent from public CI and the default testrunner image). The
+    fixture returns the script helper: tests that range versions must
+    script the outcome for each result purl with ``set_verdict`` /
+    ``set_candidates``, and an unscripted comparison fails the test
+    instead of silently passing. The real engine is exercised by
+    test_version_engine.py, which runs where the library is installed.
+    """
     monkeypatch.setattr("apps.ace.tasks.HAS_LIB_NEWTOPIA", True)
+    monkeypatch.setattr("apps.ace.tasks.OsvStatus", StubOsvStatus)
+    monkeypatch.setattr(
+        "apps.ace.tasks.VersionRangeEvaluator", ScriptedVersionRangeEvaluator
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.result_version_candidates", scripted_result_version_candidates
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.extract_upstream_version", scripted_extract_upstream_version
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.DownstreamCatalogQueryError", StubDownstreamCatalogQueryError
+    )
+    monkeypatch.setattr("apps.ace.tasks.NewtopiaQuerier", unpatched_querier)
     monkeypatch.setattr(
         "apps.ace.tasks._is_strict_package", lambda *_args, **_kwargs: True
     )
+    script = VersionRangeScript()
+    monkeypatch.setattr(version_stubs, "script", script)
+    return script
 
 
 @pytest.fixture
