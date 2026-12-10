@@ -153,6 +153,29 @@ def test_engine_version_in_and_out_of_range():
     assert version == "2.0.0"
 
 
+def test_engine_renamed_own_build_ranged_by_component_names():
+    """The resolved downstream name identifies the RPM for CPAN's DBI."""
+    pkg_info = _pkg_info(
+        purl="pkg:cpan/DBI",
+        name="DBI",
+        ecosystem="cpan",
+        ranges=[
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.632"}]}
+        ],
+        versions=[],
+    )
+
+    status, range_str, version = _osv_version_status(
+        pkg_info,
+        _row("pkg:rpm/redhat/perl-DBI@1.643-7.el9?arch=src"),
+        query_component=["perl-DBI", "DBI"],
+    )
+
+    assert status is OsvStatus.NOT_AFFECTED
+    assert range_str == "< 1.632"
+    assert version == "1.643"
+
+
 def test_engine_parent_build_ranged_by_bundled_component_version():
     """A parent build PURL is ranged by the bundled component's version
     (OSIDB-5947)."""
@@ -312,6 +335,43 @@ def test_engine_go_v_prefix_against_semver_range():
     )
     assert status is OsvStatus.AFFECTED
     assert version == "5.2.0"
+
+
+@pytest.mark.parametrize(
+    ("downstream_name", "expected_status", "expected_version"),
+    [
+        ("github.com/go-chi/chi", "affected", "5.2.0"),
+        ("chi", "no_version", None),
+    ],
+)
+def test_engine_catalog_osv_short_seed_go_major(
+    downstream_name: str, expected_status: str, expected_version: str | None
+):
+    """The short seed selects the OSV range; the full name identifies the row."""
+    # This row only has a module version; there is no build NVR to fall back to.
+    hit = SimpleNamespace(
+        purls=["pkg:golang/github.com/go-chi/chi@v5.2.0"],
+        source_component="chi",
+        downstream_name=downstream_name,
+    )
+    osv_purls = [
+        {
+            "purl": "pkg:golang/github.com/go-chi/chi/v5",
+            "name": "github.com/go-chi/chi/v5",
+            "ecosystem": "Go",
+            "ranges": [
+                {"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "5.2.2"}]}
+            ],
+            "versions": [],
+        }
+    ]
+
+    status, _, _, meta = _catalog_hit_range_outcome(hit, {}, osv_purls=osv_purls)
+
+    assert status.value == expected_status
+    assert meta["range_source"] == "osv"
+    assert meta["osv_range_used"] == "< 5.2.2"
+    assert meta["osv_version_checked"] == expected_version
 
 
 # ── Sibling versions-list membership through the catalog entry point ────────

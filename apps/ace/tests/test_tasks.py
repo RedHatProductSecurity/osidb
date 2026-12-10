@@ -4306,6 +4306,7 @@ def test_sync_downstream_osv_short_seed_go_major(monkeypatch, ace_enabled):
                 "rhel-9.8.z",
                 "pkg:golang/github.com/go-chi/chi@v5.2.0",
                 source_component="chi",
+                downstream_name="github.com/go-chi/chi",
                 downstream_query="build_type:go",
             )
         ],
@@ -4316,6 +4317,8 @@ def test_sync_downstream_osv_short_seed_go_major(monkeypatch, ace_enabled):
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
 
+    (evaluator,) = ace_enabled.evaluators
+    assert evaluator.component == ["chi", "github.com/go-chi/chi", "v5"]
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
     assert affect.assist_meta["range_source"] == "osv"
