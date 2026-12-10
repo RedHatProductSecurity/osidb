@@ -848,6 +848,75 @@ Obviously the procedure is simplified and omits steps like review or release
 announcement.
 An example pull request can be seen [here](https://github.com/RedHatProductSecurity/osidb/pull/55).
 
+### Flaw change projection database requirements
+
+The Flaw change projection requires PostgreSQL statement-level transition tables
+and the compatible `django-pgtrigger` version pinned in `uv.lock`. Apply migrations
+`0295_flaw_change_events` and `0296_backfill_flaw_change_events` before enabling
+change-log reads. The event table stores a plain UUID reference and the Flaw's then-current
+CVE ID, not an ORM or database foreign key; compaction removes orphaned
+records. A CVE ID change appends a newer event, so ID/timestamp projections
+can read the event table directly without joining the RLS-protected Flaw table.
+
+Known accepted limitation: the writers copy the CVE ID with a plain read of
+`osidb_flaw`, deliberately without locking the Flaw row, and stamp events with
+`statement_timestamp()`, which is fixed when a statement is received and does
+not advance through row-lock waits. Under READ COMMITTED this admits two
+narrow windows in which the latest event can carry a stale CVE ID: a
+child-table write (for example a comment) that runs while a CVE ID change
+transaction is still open can copy the pre-change value and, committing
+later, become the latest event; and a Flaw write blocked behind another Flaw
+write keeps its earlier statement timestamp, so overlapping Flaw writes can
+order their events opposite to their commit order. Flaw-row writers always
+copy the committed CVE ID of the row they update, because their own UPDATE
+row lock serializes them; only the event ordering can be inverted. A
+projection may then serve the stale CVE ID until a Flaw write that begins
+after the stale write appends a corrective event. Preventing these windows
+would require locking the Flaw row in every child-write trigger, which this
+design avoids.
+
+The migration role must own the source tables (or have the corresponding owner
+role privileges), be able to create triggers/functions, and have the required
+schema privileges. Writer functions run as `SECURITY DEFINER` under the migration
+role: their owner must be able to read all source parents, including rows hidden
+by RLS, and insert into the event table. The application needs event-table SELECT
+access, and maintenance needs SELECT/DELETE access. Keep `osidb_admin` and `public`
+trusted: untrusted roles must not be able to create or replace objects there.
+The functions pin their search path and revoke public function execution.
+
+`OSIDB_USE_FLAW_WATERMARK` selects only the read source; it is not a
+writer kill switch. Writers remain maintained during the one-release overlap
+with legacy timestamps, even when change-log reads are disabled. Unexpected
+database errors remain transactional rather than silently losing change capture.
+Stopping capture safely requires coordinating the read source and a backfill
+before re-enabling reads.
+
+Concrete source tables opt in with `@track_flaw_changes(exclude=(...))`.
+Exclusions are explicit beside each decorator, not inherited from mixins; new
+fields (including generated visibility) participate by default. Each multi-table
+child registers its own table. The default `parent="flaw"` follows a direct or
+inherited relation; use readable dotted paths for indirect parents, such as
+`parent="affects.flaw"` on Tracker and `parent="affect.flaw"` on AffectCVSS, or
+`parent="self"` on Flaw. Django metadata supplies the physical joins, resolved
+only at trigger compilation after all models and reverse relations are ready.
+The source is always the old/new transition rows, never a re-query of the changed
+table. Affect changes notify their own Flaw; reassignment notifies both old and
+new Flaws. Relevant Tracker field changes, such as resolution or status, notify
+all currently associated Flaws through `parent="affects.flaw"`, regardless of
+which API or write path made the change. Changing Tracker membership alone does
+not notify otherwise unchanged sibling Flaws, even though their nested Tracker
+Affect-ID list can differ. This deliberate omission avoids inconsequential
+notifications; consumers requiring exhaustive membership changes must track
+those associations separately.
+
+`FlawChangeEvent.objects.latest_for_flaw(uuid_or_flaw)` returns the latest event
+by timestamp then ID, or `None`. Polling uses set-based queries instead of
+per-result lookups. Bounded ORM pruning lives in `osidb.helpers.compact_change_events`;
+call it through the existing task or CLI, which supplies `ALL_GROUPS` with
+`bypass_rls`. Tests explicitly request the `reset_events` factory fixture from
+`osidb/tests/conftest.py`; it resets only supplied test-owned events, never source
+Flaw timestamps.
+
 ## Row-level security & dummy data
 
 Row-level security ensures only the the same group that created the data can view it.
@@ -1145,4 +1214,3 @@ class MyModel(AlertMixin):
 > [!WARNING]
 > It is important that your validation method accepts **kwargs even if it does
 > not use it, as the mechanism that calls all validations _might_ use it.
-
