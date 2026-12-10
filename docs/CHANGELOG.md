@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+### Added
+- sync BU label owners to the related OSIM task Contributors (OSIDB-5711)
+
 ### Fixed
 - ACE ranges affects only by versions of the queried component, so a build that
   merely bundles it (an RPM src package, a container image, a product ZIP) is no
