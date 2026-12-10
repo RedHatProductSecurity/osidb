@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ranges` / `versions` (OSIDB-5810)
 - Add REVIEW workflow to flaws (OSIDB-5888)
 - Issue links between OSIM Tasks and associated Trackers (OSIDB-5860)
+- Read incremental flaw-sync timestamps and filters from change events behind a
+  default-off rollout flag, preserving API versions and live flaw access controls
+  on the flaw list, with composable set-based polling bounds; the /flaws/index
+  projection is served straight from the events, which expose only identifiers
+  and change timestamps and are therefore deliberately not ACL-scoped
+  (OSIDB-5640, OSIDB-5828, OSIDB-5829)
 - Track flaw changes with append-only database events using plain UUID references and the flaw's
   current CVE ID, explicit per-model exclusions and relation paths, a latest-event manager lookup,
   and bounded ORM compaction, retaining legacy timestamps while event readers are disabled
