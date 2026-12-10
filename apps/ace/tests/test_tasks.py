@@ -16,6 +16,7 @@ extraction) run everywhere.
 
 import json
 from collections import defaultdict
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -29,12 +30,15 @@ from apps.ace.constants import (
     LABEL_POTENTIAL_REJECTION,
     LABEL_REVIEW_NEEDED,
 )
+from apps.ace.osv_ranges import match_component_to_upstream
 from apps.ace.tasks import (
     PreFilterAction,
     SpecialWorkflow,
     _aegis_ecosystems,
     _catalog_hit_range_outcome,
     _is_go_stdlib_component,
+    _osv_version_status,
+    _package_info_for_component,
     _pre_filter_component,
     _resolve_component,
     sync_flaw_affects_from_newcli,
@@ -672,6 +676,285 @@ def test_sync_returns_marked_notaffected_count(
         "marked_notaffected": 2,
         "pre_filtered": 0,
     }
+
+
+_CVELIST = Path(__file__).resolve().parents[3] / "collectors/cveorg/tests/cvelistV5"
+_GO_HTTP = "net/http/internal"
+
+
+def _cve_record(cve_id: str) -> dict:
+    """Load one CVE.org record from the cvelistV5 test corpus."""
+    with (_CVELIST / f"{cve_id}.json").open() as handle:
+        return json.load(handle)
+
+
+def _store_cve(flaw, cve_id):
+    from collectors.cveorg.affected import affected_to_upstream_purls
+
+    UpstreamDataFactory(
+        flaw=flaw,
+        source="CVEORG",
+        upstream_purls=affected_to_upstream_purls(_cve_record(cve_id)),
+    )
+
+
+def _stub_build(monkeypatch, mock_querier, result, component, stream, version):
+    purl = f"pkg:rpm/redhat/demo@{version}?arch=src"
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({component: [result(stream, purl)]}),
+    )
+
+
+def _openssl_flaw():
+    return FlawFactory(
+        components=["openssl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+
+
+def _query_openssl(monkeypatch, mock_querier, result, version):
+    purl = f"pkg:rpm/redhat/openssl@{version}?arch=src"
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"openssl": [result("rhel-9.8.z", purl)]}),
+    )
+
+
+def _cveorg_entry(name, ecosystem, fixed, purl=""):
+    return {
+        "name": name,
+        "ecosystem": ecosystem,
+        "purl": purl,
+        "ranges": [
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": fixed}]}
+        ],
+        "versions": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "entries, ecosystem, expected_range",
+    [
+        ([("demo", "npm", "1.5.0"), ("demo", "maven", "5.0.0")], "maven", "< 5.0.0"),
+        ([("demo", "npm", "1.5.0")], "maven", None),
+        (
+            [("demo", "generic", "1.5.0"), ("demo", "maven", "5.0.0")],
+            "maven",
+            "< 5.0.0",
+        ),
+        ([("demo", "generic", "5.0.0")], "maven", "< 5.0.0"),
+        ([("demo", "generic", "1.5.0", "pkg:npm/demo")], "maven", None),
+        (
+            [("demo", "generic", "5.0.0", "pkg:maven/org.example/demo")],
+            "maven",
+            "< 5.0.0",
+        ),
+        ([("openssl", "generic", "3.0.9")], "", "< 3.0.9"),
+        ([("demo", "npm", "1.5.0"), ("demo", "maven", "5.0.0")], "", None),
+    ],
+)
+def test_cveorg_fallback_selects_one_ecosystem(entries, ecosystem, expected_range):
+    purls = [_cveorg_entry(*entry) for entry in entries]
+    info, source = _package_info_for_component(
+        entries[0][0], [], ecosystem, lambda: purls
+    )
+    if expected_range is None:
+        assert info is None
+        assert source == "osv"
+        return
+    assert source == "cveorg"
+    assert info is not None
+    assert info.ecosystem == ecosystem
+    assert info.affected_range() == expected_range
+
+
+def test_purl_keeps_both_version_type_intervals():
+    from collectors.cveorg.affected import affected_to_upstream_purls
+
+    def affected_range(purl=""):
+        product = {
+            "product": "demo",
+            "versions": [
+                {
+                    "version": "0",
+                    "lessThan": "1.0",
+                    "versionType": "semver",
+                    "status": "affected",
+                },
+                {
+                    "version": "2.0",
+                    "lessThan": "3.0",
+                    "versionType": "maven",
+                    "status": "affected",
+                },
+            ],
+        }
+        if purl:
+            product["packageURL"] = purl
+        entries = affected_to_upstream_purls(
+            {"containers": {"cna": {"affected": [product]}}}
+        )
+        info, _ = _package_info_for_component("demo", [], "maven", lambda: entries)
+        return info.affected_range()
+
+    assert affected_range("pkg:maven/org.example/demo") == "< 1.0 || >= 2.0, < 3.0"
+    assert affected_range() == ">= 2.0, < 3.0"
+
+
+def test_version_outside_range_uses_cve_default_status(ace_enabled):
+    purl = "pkg:generic/demo@2.0"
+    ace_enabled.set_verdict(purl, StubOsvStatus.NOT_AFFECTED, "2.0")
+    row = SimpleNamespace(purls=[purl])
+
+    def status(cve_default_status):
+        entry = _cveorg_entry("demo", "generic", "1.0")
+        if cve_default_status is not None:
+            entry["cve_default_status"] = cve_default_status
+        info = match_component_to_upstream("demo", [entry])
+        result, _range, _version = _osv_version_status(
+            info, row, query_component="demo"
+        )
+        return result
+
+    assert status("") is StubOsvStatus.UNKNOWN
+    assert status("unaffected") is StubOsvStatus.NOT_AFFECTED
+    assert status(None) is StubOsvStatus.NOT_AFFECTED
+
+    low = _cveorg_entry("demo", "generic", "1.0")
+    low["cve_default_status"] = "unaffected"
+    high = _cveorg_entry("demo", "generic", "5.0")
+    high["cve_default_status"] = "affected"
+    merged, _source = _package_info_for_component("demo", [], "", lambda: [low, high])
+    assert merged.cve_default_status.value == StubOsvStatus.UNKNOWN.value
+
+
+def test_explicit_unaffected_version_is_not_covered_by_affected_default(ace_enabled):
+    """CVE-2026-99754 lists Linux 2.6.38 as affected and earlier versions as unaffected.
+
+    defaultStatus is affected. The explicit unaffected range must not make 2.6.37 affected.
+    """
+    from collectors.cveorg.affected import affected_to_upstream_purls
+
+    entries = affected_to_upstream_purls(_cve_record("CVE-2026-99754"))
+    info = match_component_to_upstream("Linux", entries)
+    inside = "pkg:generic/linux@2.6.38"
+    outside = "pkg:generic/linux@2.6.37"
+    ace_enabled.set_verdict(inside, StubOsvStatus.AFFECTED, "2.6.38")
+    ace_enabled.set_verdict(outside, StubOsvStatus.NOT_AFFECTED, "2.6.37")
+
+    def status(purl):
+        result, _range, _checked = _osv_version_status(
+            info, SimpleNamespace(purls=[purl]), query_component="Linux"
+        )
+        return result
+
+    assert status(inside) is StubOsvStatus.AFFECTED
+    assert status(outside) is StubOsvStatus.UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "version, affectedness",
+    [
+        ("1.23.1-1.el9", Affect.AffectAffectedness.AFFECTED),
+        ("1.24.3-1.el9", Affect.AffectAffectedness.NOTAFFECTED),
+    ],
+)
+def test_sync_uses_cveorg_range_when_osv_has_none(
+    monkeypatch,
+    ace_enabled,
+    mock_querier,
+    result,
+    version,
+    affectedness,
+):
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=[_GO_HTTP], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    _store_cve(flaw, "CVE-2025-22871")
+    _stub_build(monkeypatch, mock_querier, result, _GO_HTTP, "rhel-9.8.z", version)
+    ace_enabled.set_verdict(
+        f"pkg:rpm/redhat/demo@{version}?arch=src",
+        (
+            StubOsvStatus.AFFECTED
+            if affectedness is Affect.AffectAffectedness.AFFECTED
+            else StubOsvStatus.NOT_AFFECTED
+        ),
+        version.split("-", 1)[0],
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == affectedness
+    assert affect.assist_meta["range_source"] == "cveorg"
+    assert affect.assist_meta["osv_range_used"] == "< 1.23.8 || >= 1.24.0-0, < 1.24.2"
+
+
+def test_sync_cveorg_without_usable_range_stays_unresolved(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    flaw = _openssl_flaw()
+    _query_openssl(monkeypatch, mock_querier, result, "3.0.7-18.el9_2")
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NEW
+    assert affect.resolution == Affect.AffectResolution.NOVALUE
+    assert not flaw.upstream_data.filter(source="CVEORG").exists()
+
+
+def test_sync_uses_stored_cveorg_range_without_calling_api(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = _openssl_flaw()
+    UpstreamDataFactory(
+        flaw=flaw,
+        source="CVEORG",
+        upstream_purls=[_cveorg_entry("openssl", "generic", "3.0.9")],
+    )
+    _query_openssl(monkeypatch, mock_querier, result, "3.0.7-18.el9_2")
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/openssl@3.0.7-18.el9_2?arch=src",
+        StubOsvStatus.AFFECTED,
+        "3.0.7",
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["range_source"] == "cveorg"
+
+
+def test_hummingbird_sync_uses_cveorg_range_for_notaffected(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    module = PsModuleFactory(name="hummingbird-1", bts_key="HUM")
+    stream = PsUpdateStreamFactory(
+        name="hummingbird-1", ps_module=module, default_to_ps_module=module
+    )
+    flaw = FlawFactory(components=[_GO_HTTP])
+    _store_cve(flaw, "CVE-2025-22871")
+    _stub_build(
+        monkeypatch, mock_querier, result, _GO_HTTP, stream.name, "1.24.3-1.hum1"
+    )
+    ace_enabled.set_verdict(
+        "pkg:rpm/redhat/demo@1.24.3-1.hum1?arch=src",
+        StubOsvStatus.NOT_AFFECTED,
+        "1.24.3",
+    )
+
+    sync_hummingbird_affects(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
+    assert affect.assist_meta["range_source"] == "cveorg"
+    assert "CVE.org" in affect.affectedness_explanation
 
 
 # ── NO_VERSION fallback tests ──────────────────────────────────────────────────

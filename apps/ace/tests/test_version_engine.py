@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.ace.osv_ranges import osv_entry_to_package_info
+from apps.ace.osv_ranges import entry_to_package_info
 from apps.ace.tasks import (
     HAS_LIB_NEWTOPIA,
     _catalog_hit_range_outcome,
@@ -102,7 +102,7 @@ def _hit(purl, *, sources=None, source_component="widget", build_name=None):
 
 
 def _pkg_info(**entry):
-    return osv_entry_to_package_info(entry)
+    return entry_to_package_info(entry)
 
 
 def _widget_range():
