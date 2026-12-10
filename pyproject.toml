@@ -1,6 +1,6 @@
 [project]
 name = "osidb"
-version = "5.24.0"
+version = "5.24.1"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "advisory-parser>=1.14",
