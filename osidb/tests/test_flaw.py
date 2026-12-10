@@ -668,7 +668,7 @@ class TestFlaw:
         must not write the stale ACLs back to the flaw
         """
         # 1. flaw in the DEFAULT workflow, still internal
-        flaw = FlawFactory(embargoed=False)
+        flaw = FlawFactory(embargoed=False, impact=Impact.LOW)
         flaw.classification = {"workflow": "DEFAULT", "state": "NEW"}
         flaw.owner = "Alice"
         flaw.source = FlawSource.CUSTOMER

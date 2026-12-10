@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from osidb.models import (
     CollaboratorLabel,
     CollaboratorLabelDefinition,
+    Impact,
     ProductFamilyLabel,
     ProductFamilyLabelDefinition,
 )
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.unit
 
 class TestFlawLabelsV2:
     def test_unique_constraint(self):
-        flaw = FlawFactory(embargoed=False)
+        flaw = FlawFactory(embargoed=False, impact=Impact.LOW)
         AffectFactory(flaw=flaw)
 
         CollaboratorLabelDefinition.objects.create(name="test_label")
@@ -54,7 +55,7 @@ class TestFlawLabelsV2:
         # Context-based definitions should not be auto-created
         CollaboratorLabelDefinition.objects.create(name="test_context_label")
 
-        flaw = FlawFactory(embargoed=False)
+        flaw = FlawFactory(embargoed=False, impact=Impact.LOW)
         assert flaw.labels.count() == 0
 
         AffectFactory(
@@ -86,7 +87,7 @@ class TestFlawLabelsV2:
             ps_modules=[ps_module.name],
         )
 
-        flaw = FlawFactory(embargoed=False)
+        flaw = FlawFactory(embargoed=False, impact=Impact.LOW)
         affect = AffectFactory(
             flaw=flaw,
             ps_component="test_component",
@@ -113,7 +114,7 @@ class TestFlawLabelsV2:
             ps_modules=[ps_module.name],
         )
 
-        flaw = FlawFactory(embargoed=False)
+        flaw = FlawFactory(embargoed=False, impact=Impact.LOW)
         AffectFactory(flaw=flaw, ps_update_stream=ps_update_stream.name)
         # the product family label plus the BU label for the product's team
         assert flaw.labels.count() == 2
@@ -130,7 +131,7 @@ class TestFlawLabelsV2:
     def test_update_relevance(self):
         ps_module = PsModuleFactory()
         ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
-        flaw = FlawFactory(embargoed=False)
+        flaw = FlawFactory(embargoed=False, impact=Impact.LOW)
         ProductFamilyLabelDefinition.objects.create(
             name="test_module_label",
             ps_modules=[ps_module.name],
@@ -162,7 +163,7 @@ class TestFlawLabelsV2:
         """Test that labels can be created in any workflow state"""
         CollaboratorLabelDefinition.objects.create(name="test_label")
 
-        flaw = FlawFactory(embargoed=False)
+        flaw = FlawFactory(embargoed=False, impact=Impact.LOW)
         AffectFactory(flaw=flaw)
         flaw.workflow_state = workflow_state
         flaw.save()

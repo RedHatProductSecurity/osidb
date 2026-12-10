@@ -3180,7 +3180,9 @@ def test_hummingbird_sync_resolves_without_osv_match(
     assert affect.resolution == Affect.AffectResolution.DELEGATED
     assert "no_match" in affect.affectedness_explanation
     assert "tracker" in affect.affectedness_explanation
-    assert not WorkflowLabel.objects.filter(flaw=flaw).exists()
+    assert not (
+        WorkflowLabel.objects.filter(flaw=flaw).exclude(name="review-needed").exists()
+    )
 
 
 @pytest.mark.parametrize(

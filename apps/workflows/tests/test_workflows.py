@@ -420,11 +420,9 @@ class TestReviewWorkflow:
         assert flaw.workflow_name == "REVIEW"
 
     @pytest.mark.enable_signals
-    def test_critical_impact_triggers_review_workflow(self):
+    def test_upgrade_to_critical_does_not_trigger_review_workflow(self):
         """
-        A flaw with a critical impace should be classified under the
-        REVIEW workflow instead of MANUAL (as long as there's no review-
-        needed label).
+        Upgrading an existing flaw to critical should not move it to REVIEW
         """
         flaw = FlawFactory(
             embargoed=False,
@@ -435,6 +433,17 @@ class TestReviewWorkflow:
 
         flaw.impact = Impact.CRITICAL
         flaw.save()
+        flaw.refresh_from_db()
+        assert flaw.workflow_name == "DEFAULT"
+
+    @pytest.mark.enable_signals
+    def test_new_critical_flaw_gets_review_label_and_review_workflow(self):
+        flaw = FlawFactory(
+            embargoed=False,
+            task_key="TASK-REVIEW-1",
+            impact=Impact.CRITICAL,
+        )
+        assert WorkflowLabel.objects.filter(flaw=flaw, name="review-needed").exists()
         flaw.refresh_from_db()
         assert flaw.workflow_name == "REVIEW"
 
@@ -459,11 +468,9 @@ class TestReviewWorkflow:
         assert flaw.workflow_name == "DEFAULT"
 
     @pytest.mark.enable_signals
-    def test_removing_critical_impact_reverts_to_default_workflow(self):
+    def test_downgraded_critical_flaw_stays_in_review(self):
         """
-        Removing the critical impact should reclassify the flaw
-        back to the DEFAULT workflow (as long as there's no review-
-        needed label).
+        A downgraded flaw stays in REVIEW until approved.
         """
         flaw = FlawFactory(
             embargoed=False,
@@ -476,42 +483,18 @@ class TestReviewWorkflow:
         flaw.impact = Impact.MODERATE
         flaw.save()
         flaw.refresh_from_db()
-        assert flaw.workflow_name == "DEFAULT"
+        assert flaw.workflow_name == "REVIEW"
 
     @pytest.mark.enable_signals
-    def test_review_workflow_or_condition(self):
-        """
-        The workflow should be a REVIEW workflow if it has a review-needed
-        label OR the impact is critical. The workflow should only switch
-        to manual if both conditions are dropped.
-        """
-
-        # create REVIEW workflow with both conditions met
+    def test_existing_critical_flaw_is_not_sent_to_review_on_update(self):
         flaw = FlawFactory(
             embargoed=False,
             task_key="TASK-REVIEW-1",
             impact=Impact.CRITICAL,
         )
-        label = WorkflowLabel.objects.create(flaw=flaw, name="review-needed")
+        # simulate a flaw created before this change, with no label
+        WorkflowLabel.objects.get(flaw=flaw, name="review-needed").delete()
         flaw.refresh_from_db()
-        assert flaw.workflow_name == "REVIEW"
-
-        # drop impact to MODERATE (workflow should still be REVIEW)
-        flaw.impact = Impact.MODERATE
-        flaw.save()
-        flaw.refresh_from_db()
-        assert flaw.workflow_name == "REVIEW"
-
-        # make impact CRITICAL but drop label (workflow should still be REVIEW)
-        flaw.impact = Impact.CRITICAL
-        flaw.save()
-        label.delete()
-        flaw.refresh_from_db()
-        assert flaw.workflow_name == "REVIEW"
-
-        # now drop impact to MODERATE, both conditions are not met so
-        # workflow should now be DEFAULT
-        flaw.impact = Impact.MODERATE
         flaw.save()
         flaw.refresh_from_db()
         assert flaw.workflow_name == "DEFAULT"
