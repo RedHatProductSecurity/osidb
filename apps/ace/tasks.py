@@ -24,11 +24,12 @@ from apps.ace.constants import (
     LABEL_POTENTIAL_REJECTION,
     LABEL_REVIEW_NEEDED,
     NEWTOPIA_ECOSYSTEMS,
+    OSV_ECOSYSTEM_MAP,
 )
 from apps.ace.osv_ranges import (
-    OsvPackageInfo,
+    PackageInfo,
+    entry_to_package_info,
     match_component_to_upstream,
-    osv_entry_to_package_info,
 )
 from collectors.component_mapping.models import (
     AmbiguousNpmPackage,
@@ -694,6 +695,7 @@ def _handle_go_stdlib(
     upstream_purls: list[dict],
     exclude_products: list[str] | None = None,
     trigger: str = "unknown",
+    cveorg_purls_loader=None,
 ) -> dict[str, int]:
     """
     Handle Go stdlib CVEs with a 4-phase affect creation workflow.
@@ -722,6 +724,7 @@ def _handle_go_stdlib(
             resolved_name=query_name or component,
             exclude_products=exclude_products,
             trigger=trigger,
+            cveorg_purls_loader=cveorg_purls_loader,
         )
         for key in stats:
             totals[key] += stats[key]
@@ -957,8 +960,126 @@ def _ace_tool_name() -> str:
         return f"osidb {osidb_version}"
 
 
+def load_cveorg_upstream_purls(flaw: Flaw) -> list[dict]:
+    """Return CVE.org ranges stored by the collector, including an empty list."""
+    existing = flaw.upstream_data.filter(source=UpstreamData.Source.CVEORG).first()
+    if existing is None:
+        return []
+    return list(existing.upstream_purls or [])
+
+
+def _cveorg_purls_loader(flaw: Flaw):
+    """Load CVE.org ranges on first use and reuse them for the rest of the task."""
+    cached: dict[str, list[dict]] = {}
+
+    def load() -> list[dict]:
+        if "purls" not in cached:
+            cached["purls"] = load_cveorg_upstream_purls(flaw)
+        return cached["purls"]
+
+    return load
+
+
+# Ecosystems whose version ordering is not interchangeable. A semver, custom,
+# or rpm CVE range is neutral and can be compared with the build ecosystem.
+_CVEORG_SPECIFIC_ECOSYSTEMS = frozenset(
+    {"cargo", "gem", "golang", "maven", "npm", "nuget", "pypi"}
+)
+
+
+def _cveorg_entry_ecosystem(entry: dict) -> str:
+    """Normalized package type of one CVE.org entry. PURL type wins."""
+    purl_str = entry.get("purl") or ""
+    if purl_str:
+        try:
+            purl_type = (PackageURL.from_string(purl_str).type or "").lower()
+        except Exception:
+            purl_type = ""
+        if purl_type:
+            return OSV_ECOSYSTEM_MAP.get(purl_type, purl_type)
+    raw = (entry.get("ecosystem") or "").strip().lower()
+    return OSV_ECOSYSTEM_MAP.get(raw, raw)
+
+
+def _cveorg_candidates(purls: list[dict], ecosystem: str) -> list[dict]:
+    """Specific-ecosystem entries, or neutral ranges when that ecosystem is absent."""
+    classified = [(_cveorg_entry_ecosystem(entry), entry) for entry in purls]
+    if ecosystem in _CVEORG_SPECIFIC_ECOSYSTEMS:
+        specific = [entry for eco, entry in classified if eco == ecosystem]
+        if specific:
+            return specific
+    return [
+        entry for eco, entry in classified if eco not in _CVEORG_SPECIFIC_ECOSYSTEMS
+    ]
+
+
+def _cveorg_package_info(
+    component: str, purls: list[dict], ecosystem: str
+) -> PackageInfo | None:
+    """Match one CVE.org interval for ``component`` and ``ecosystem``."""
+    ecosystem = (ecosystem or "").strip().lower()
+    info = match_component_to_upstream(
+        component, _cveorg_candidates(purls, ecosystem), ecosystem=""
+    )
+    if info is None or not info.affected_range():
+        return None
+    info.ecosystem = ecosystem
+    return info
+
+
+def _package_info_for_component(
+    flaw_component: str,
+    upstream_purls: list[dict] | None,
+    ecosystem: str,
+    cveorg_purls_loader=None,
+) -> tuple[PackageInfo | None, str]:
+    """
+    Prefer an OSV range. Fall back to a name-matched CVE.org range.
+
+    The returned source is ``cveorg`` only when that fallback range is usable.
+    CVE.org entries for another ecosystem are not relabeled as this one.
+    """
+    pkg_info = match_component_to_upstream(
+        flaw_component, upstream_purls or [], ecosystem=ecosystem
+    )
+    if pkg_info is not None and pkg_info.affected_range():
+        return pkg_info, "osv"
+    if cveorg_purls_loader is None:
+        return pkg_info, "osv"
+    cve_pkg = _cveorg_package_info(
+        flaw_component, cveorg_purls_loader() or [], ecosystem
+    )
+    if cve_pkg is not None:
+        return cve_pkg, "cveorg"
+    return pkg_info, "osv"
+
+
+def _range_assist_meta(
+    range_str: str | None,
+    version_checked: str | None,
+    osv_status: OsvStatus,
+    range_source: str,
+) -> dict[str, str | None]:
+    meta: dict[str, str | None] = {
+        "osv_range_used": range_str,
+        "osv_version_checked": version_checked,
+        "osv_status": osv_status.value,
+    }
+    if range_source == "cveorg":
+        meta["range_source"] = "cveorg"
+    return meta
+
+
+def _not_affected_explanation(range_source: str) -> str:
+    source = "CVE.org" if range_source == "cveorg" else "OSV"
+    return (
+        f"{source} data indicates the vulnerable code is not present in this version. "
+        "Affectedness set to NOTAFFECTED with justification 'Vulnerable Code not Present'."
+    )
+
+
 def _osv_version_status(
-    pkg_info: OsvPackageInfo | None,
+    pkg_info: PackageInfo | None,
     result,
     query_component: str | list[str] = "",
 ) -> tuple[OsvStatus, str | None, str | None]:
@@ -1028,7 +1149,11 @@ def _osv_version_status(
     outcome = evaluator.evaluate(result)
     if outcome.status is OsvStatus.NO_VERSION:
         return OsvStatus.NO_VERSION, range_str, None
-    return outcome.status, range_str, outcome.version
+    status = outcome.status
+    # Map back onto this module's OsvStatus so callers can use identity checks.
+    if status is OsvStatus.NOT_AFFECTED and pkg_info.cve_default_status is not None:
+        status = OsvStatus(pkg_info.cve_default_status.value)
+    return status, range_str, outcome.version
 
 
 def _sync_affects_from_results(
@@ -1042,6 +1167,7 @@ def _sync_affects_from_results(
     apply_labels: bool = True,
     exclude_products: list[str] | None = None,
     trigger: str = "unknown",
+    cveorg_purls_loader=None,
 ) -> dict[str, int]:
     """Create affects on ``flaw`` for each entry in ``results``.
 
@@ -1050,7 +1176,9 @@ def _sync_affects_from_results(
 
     When ``upstream_purls`` is provided (from ``UpstreamData``), each result's purl
     version is checked against the OSV version range for the matched component.
-    Results whose version falls outside the range are created as NOTAFFECTED affects.
+    A CVE.org range is used when OSV has no usable range. Results whose version
+    falls outside the range are created as NOTAFFECTED affects. A missing range
+    or build version stays NEW / NOVALUE.
 
     When ``apply_labels`` is False, no labels are applied to the flaw.
     """
@@ -1060,8 +1188,8 @@ def _sync_affects_from_results(
     marked_notaffected = 0
     flaw_has_high_cvss_score = flaw.has_high_cvss_score
 
-    pkg_info = match_component_to_upstream(
-        flaw_component, upstream_purls or [], ecosystem=ecosystem
+    pkg_info, range_source = _package_info_for_component(
+        flaw_component, upstream_purls, ecosystem, cveorg_purls_loader
     )
 
     # Both the flaw component and its resolved upstream name identify the
@@ -1115,11 +1243,9 @@ def _sync_affects_from_results(
                 acl_write=flaw.acl_write,
                 created_by="AffectCreationEngine",
                 updated_by="AffectCreationEngine",
-                assist_meta={
-                    "osv_range_used": range_str,
-                    "osv_version_checked": version_checked,
-                    "osv_status": osv_status.value,
-                },
+                assist_meta=_range_assist_meta(
+                    range_str, version_checked, osv_status, range_source
+                ),
             )
 
             if osv_status is OsvStatus.NOT_AFFECTED:
@@ -1128,9 +1254,8 @@ def _sync_affects_from_results(
                 affect.not_affected_justification = (
                     NotAffectedJustification.VULN_CODE_NOT_PRESENT
                 )
-                affect.affectedness_explanation = (
-                    "OSV data indicates the vulnerable code is not present in this version. "
-                    "Affectedness set to NOTAFFECTED with justification 'Vulnerable Code not Present'."
+                affect.affectedness_explanation = _not_affected_explanation(
+                    range_source
                 )
                 affect._auto_resolved = True
                 marked_notaffected += 1
@@ -1166,11 +1291,12 @@ def _sync_hummingbird_affects_from_results(
     ecosystem: str = "",
     upstream_purls: list[dict] | None = None,
     resolved_name: str = "",
+    cveorg_purls_loader=None,
 ) -> dict[str, int]:
     """Create Hummingbird affects independently of ACE's resolution policy."""
     stats = {"created": 0, "skipped": 0, "skipped_existing": 0, "marked_notaffected": 0}
-    pkg_info = match_component_to_upstream(
-        flaw_component, upstream_purls or [], ecosystem=ecosystem
+    pkg_info, range_source = _package_info_for_component(
+        flaw_component, upstream_purls, ecosystem, cveorg_purls_loader
     )
 
     # Both the flaw component and its resolved upstream name identify the
@@ -1221,11 +1347,9 @@ def _sync_hummingbird_affects_from_results(
                 acl_write=flaw.acl_write,
                 created_by="AffectCreationEngine",
                 updated_by="AffectCreationEngine",
-                assist_meta={
-                    "osv_range_used": range_str,
-                    "osv_version_checked": version_checked,
-                    "osv_status": osv_status.value,
-                },
+                assist_meta=_range_assist_meta(
+                    range_str, version_checked, osv_status, range_source
+                ),
             )
             if osv_status is OsvStatus.NOT_AFFECTED:
                 affect.affectedness = Affect.AffectAffectedness.NOTAFFECTED
@@ -1233,18 +1357,19 @@ def _sync_hummingbird_affects_from_results(
                 affect.not_affected_justification = (
                     NotAffectedJustification.VULN_CODE_NOT_PRESENT
                 )
-                affect.affectedness_explanation = (
-                    "OSV data indicates the vulnerable code is not present in this version. "
-                    "Affectedness set to NOTAFFECTED with justification 'Vulnerable Code not Present'."
+                affect.affectedness_explanation = _not_affected_explanation(
+                    range_source
                 )
                 stats["marked_notaffected"] += 1
             else:
                 affect.affectedness = Affect.AffectAffectedness.AFFECTED
                 affect.resolution = Affect.AffectResolution.DELEGATED
+                origin = "CVE.org" if range_source == "cveorg" else "OSV"
                 affect.affectedness_explanation = (
-                    f"OSV status '{osv_status.value}' does not establish that the vulnerable code "
-                    "is absent. Hummingbird affects default to AFFECTED/DELEGATED so a tracker "
-                    "can be filed regardless of impact or CVSS score."
+                    f"{origin} status '{osv_status.value}' does not establish that "
+                    "the vulnerable code is absent. Hummingbird affects default to "
+                    "AFFECTED/DELEGATED so a tracker can be filed regardless of "
+                    "impact or CVSS score."
                 )
 
             affect._auto_resolved = True
@@ -1415,7 +1540,7 @@ def _catalog_hit_components(hit, source_component: str) -> list[str]:
 def _catalog_status_from_package(
     hit,
     source_component: str,
-    pkg_info: OsvPackageInfo,
+    pkg_info: PackageInfo,
     range_source: str,
 ) -> tuple[OsvStatus, dict[str, Any]]:
     """Run ``_osv_version_status`` and build assist_meta for a catalog hit."""
@@ -1485,7 +1610,7 @@ def _catalog_hit_range_outcome(
     if range_entry is None:
         osv_status = OsvStatus.NO_MATCH
     elif isinstance(range_entry.get("ranges"), list) and range_entry.get("ranges"):
-        pkg_info = osv_entry_to_package_info(
+        pkg_info = entry_to_package_info(
             {
                 "name": source_component,
                 "ranges": range_entry["ranges"],
@@ -1951,6 +2076,7 @@ def sync_flaw_affects_from_newcli(
     pre_filter_results = _collect_pre_filter_results(flaw)
 
     query_log: list[dict] = []
+    cveorg_purls = _cveorg_purls_loader(flaw)
 
     for flaw_component, ecosystem, pre_filter in pre_filter_results:
         _apply_label(flaw, pre_filter.label, reason=pre_filter.reason)
@@ -1967,6 +2093,7 @@ def sync_flaw_affects_from_newcli(
                     upstream_purls,
                     exclude_products=exclude_ps_modules,
                     trigger=trigger,
+                    cveorg_purls_loader=cveorg_purls,
                 )
             else:
                 stats = {}
@@ -2003,6 +2130,7 @@ def sync_flaw_affects_from_newcli(
                 resolved_name=resolved_name,
                 exclude_products=exclude_ps_modules,
                 trigger=trigger,
+                cveorg_purls_loader=cveorg_purls,
             )
             for key in stats:
                 totals[key] += stats[key]
@@ -2086,6 +2214,7 @@ def sync_hummingbird_affects(flaw_id: str, trigger: str = "unknown") -> dict[str
     component_ecosystems = osv_data.component_ecosystems if osv_data else {}
     aegis_ecosystems = _aegis_ecosystems(flaw)
     query_log: list[dict] = []
+    cveorg_purls = _cveorg_purls_loader(flaw)
 
     # A per-component query can raise after an earlier component has already
     # committed its affects in its own transaction (see
@@ -2130,6 +2259,7 @@ def sync_hummingbird_affects(flaw_id: str, trigger: str = "unknown") -> dict[str
                         ecosystem=ecosystem,
                         upstream_purls=upstream_purls,
                         resolved_name=resolved_name,
+                        cveorg_purls_loader=cveorg_purls,
                     )
                     for key in stats:
                         totals[key] += stats[key]
