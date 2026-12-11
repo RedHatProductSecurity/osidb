@@ -241,6 +241,7 @@ class TrackerConvertor:
             resolution=self.tracker_data["resolution"],
             not_affected_justification=self.tracker_data["not_affected_justification"],
             ps_update_stream=self.tracker_data["ps_update_stream"],
+            ps_component=self.tracker_data["ps_component"],
             meta_attr=self.tracker_data,
             acl_read=self.acl_read,
             acl_write=self.acl_write,

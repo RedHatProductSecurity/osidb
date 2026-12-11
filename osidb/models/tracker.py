@@ -123,6 +123,7 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
     status = models.CharField(max_length=100, blank=True)
     resolution = models.CharField(max_length=100, blank=True)
     ps_update_stream = models.CharField(max_length=100, blank=True)
+    ps_component = models.CharField(max_length=255, blank=True)
 
     # non operational meta data
     meta_attr = HStoreField(default=dict)
