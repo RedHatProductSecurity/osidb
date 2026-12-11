@@ -19,7 +19,7 @@ class BugzillaSyncMixin(models.Model):
     class Meta:
         abstract = True
 
-    def save(self, *args, bz_api_key=None, force_synchronous_sync=False, **kwargs):
+    def save(self, *args, bz_api_key=None, **kwargs):
         """
         save the model and sync it to Bugzilla
 
@@ -37,7 +37,6 @@ class BugzillaSyncMixin(models.Model):
             self.bzsync(
                 *args,
                 bz_api_key=bz_api_key,
-                force_synchronous_sync=force_synchronous_sync,
                 **kwargs,
             )
 

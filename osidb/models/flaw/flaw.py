@@ -1059,24 +1059,18 @@ class Flaw(
         # TODO we have no tracker resolution for now
         return False
 
-    def bzsync(self, *args, force_synchronous_sync=False, **kwargs):
+    def bzsync(self, *args, **kwargs):
         """
         Bugzilla sync of the Flaw instance
 
-        The sync is performed asynchronously via BZSyncManager. The only
-        exception is the flaw comment sync which must run synchronously using
-        the requesting user's Bugzilla API key so the comment authorship is
-        preserved (see FlawComment.bzsync) - signalled by force_synchronous_sync.
+        The sync is always performed asynchronously via BZSyncManager.
         """
         if not SYNC_FLAWS_TO_BZ:
             return
 
-        if force_synchronous_sync:
-            self._perform_bzsync(bz_api_key=kwargs.get("bz_api_key"), no_alerts=True)
-        else:
-            # Process the bzsync asynchronously
-            BZSyncManager.check_for_reschedules()
-            BZSyncManager.schedule(str(self.uuid))
+        # Process the bzsync asynchronously
+        BZSyncManager.check_for_reschedules()
+        BZSyncManager.schedule(str(self.uuid))
 
     def _perform_bzsync(self, *args, bz_api_key=None, no_alerts=False, **kwargs):
         """

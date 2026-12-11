@@ -735,9 +735,10 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
-            force_synchronous_sync=True,
         )
+        # the flaw Bugzilla sync is asynchronous, so perform it inline here to
+        # assert the resulting bz_id without relying on the Celery worker
+        flaw._perform_bzsync(bz_api_key=bugzilla_token)
 
         ps_module = PsModuleFactory(name="ps-module-0")
         ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
