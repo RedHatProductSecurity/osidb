@@ -2,11 +2,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from apps.bbsync.models import BugzillaComponent, BugzillaProduct
 from collectors.bzimport.collectors import (
     BugzillaQuerier,
     BZTrackerDownloadManager,
-    MetadataCollector,
 )
 from collectors.bzimport.constants import BZ_DT_FMT
 from osidb.models import Affect, Flaw, Package, Tracker
@@ -15,7 +13,6 @@ from osidb.tests.factories import (
     FlawFactory,
     PackageFactory,
     PsModuleFactory,
-    PsProductFactory,
     PsUpdateStreamFactory,
     TrackerFactory,
 )
@@ -268,57 +265,3 @@ class TestBugzillaTrackerCollector:
         assert tracker.affects.count() == 2
         assert affect1 in list(tracker.affects.all())
         assert affect2 in list(tracker.affects.all())
-
-
-class TestMetadataCollector:
-    @pytest.mark.vcr
-    def test_collect(self):
-        ps_product = PsProductFactory(business_unit="Cloud Platform")
-        PsModuleFactory(
-            ps_product=ps_product,
-            bts_name="bugzilla",
-            bts_key="Container Native Virtualization (CNV)",
-        )
-
-        mc = MetadataCollector()
-        mc.collect()
-
-        assert BugzillaProduct.objects.count() == 1
-        bz_product = BugzillaProduct.objects.first()
-        assert bz_product.name == "Container Native Virtualization (CNV)"
-        assert (
-            BugzillaProduct.objects.first().name
-            == "Container Native Virtualization (CNV)"
-        )
-        assert BugzillaComponent.objects.count() == 18
-        assert all(
-            c for c in BugzillaComponent.objects.all() if c.product == bz_product
-        )
-        assert {c.name for c in BugzillaComponent.objects.all()} == {
-            "Build",
-            "Design",
-            "Documentation",
-            "Entitlements",
-            "Guest Support",
-            "Infrastructure",
-            "Installation",
-            "Logging",
-            "Metrics",
-            "Networking",
-            "Providers",
-            "Release",
-            "RFE",
-            "SSP",
-            "Storage",
-            "User Experience",
-            "V2V",
-            "Virtualization",
-        }
-        # pick one component and check details
-        assert (
-            BugzillaComponent.objects.get(name="Installation").default_owner
-            == "stirabos@redhat.com"
-        )
-        assert BugzillaComponent.objects.get(name="Installation").default_cc == [
-            "stirabos@redhat.com"
-        ]

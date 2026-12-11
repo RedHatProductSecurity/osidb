@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** deprecate and remove Bugzilla flaw comments including the APIs
 - **Breaking:** remove the Bugzilla API key except from the tracker API
 - **Breaking:** remove the Major Incident justification comment field from the API
+- remove the Bugzilla metadata related code (irrelevant for the community stuff)
 
 ## [5.24.1] - 2026-12-10
 ### Added

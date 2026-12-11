@@ -779,21 +779,9 @@ class Command(BaseCommand):
 
         affect_alerts = [
             (
-                5,
-                "flaw_affects_unknown_component",
-                "The affect component is not recognized in product definitions",
-                W,
-            ),
-            (
                 6,
                 "flaw_historical_affect_status",
                 "Affect uses a historical affectedness/resolution combination",
-                W,
-            ),
-            (
-                8,
-                "flaw_affects_unknown_component",
-                "The affect component is not recognized in product definitions",
                 W,
             ),
         ]

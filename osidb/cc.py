@@ -13,7 +13,6 @@ from typing import List, Optional, Tuple
 
 from apps.bbsync.constants import USER_BLACKLIST
 from apps.bbsync.exceptions import ProductDataError
-from apps.bbsync.models import BugzillaComponent
 from osidb.models import Affect, Flaw, PsContact, PsModule, PsUpdateStream
 
 logger = logging.getLogger(__name__)
@@ -73,7 +72,7 @@ class BaseAffectCCBuilder:
         if self.embargoed and not self.ps_module_obj.private_trackers_allowed:
             return []
 
-        cc_list = self.module_cc() + self.component_cc() + self.bugzilla_cc()
+        cc_list = self.module_cc() + self.component_cc()
 
         cc_list = [self.expand_alias(cc) for cc in cc_list]
         if self.is_bugzilla:
@@ -176,28 +175,6 @@ class BaseAffectCCBuilder:
                 re_pattern = re.escape(component_pattern).replace("\\*", ".+")
                 if re.match(re_pattern, self.bz_component):
                     cc_list.extend(component_cc)
-
-        return cc_list
-
-    def bugzilla_cc(self) -> List[str]:
-        """
-        generate CCs based on Bugzilla product and component
-        """
-        if not self.is_bugzilla:
-            return []
-
-        bz_component_obj = BugzillaComponent.objects.filter(
-            product__name=self.ps_module_obj.bts_key, name=self.bz_component
-        ).first()
-
-        if not bz_component_obj:
-            return []
-
-        cc_list = []
-        if bz_component_obj.default_cc:
-            cc_list.extend(bz_component_obj.default_cc)
-        if bz_component_obj.default_owner:
-            cc_list.append(bz_component_obj.default_owner)
 
         return cc_list
 

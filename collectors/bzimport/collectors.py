@@ -9,13 +9,11 @@ import requests
 from bugzilla.base import Bugzilla
 from celery.utils.log import get_task_logger
 from dateutil.relativedelta import relativedelta
-from django.db import transaction
 from django.utils import timezone
 
-from apps.bbsync.models import BugzillaComponent, BugzillaProduct
 from collectors.bzimport.convertors import BugzillaTrackerConvertor
 from collectors.framework.models import Collector
-from osidb.models import Flaw, PsModule, Tracker
+from osidb.models import Flaw, Tracker
 from osidb.sync_manager import (
     BZTrackerDownloadManager,
 )
@@ -368,81 +366,3 @@ class BugzillaTrackerCollector(Collector):
         msg += f" Unsuccessfully fetched: {', '.join(failures)}." if failures else ""
         msg += " Nothing new to fetch." if not tracker_ids else ""
         return msg
-
-
-class MetadataCollector(Collector):
-    """
-    Bugzilla metadata collector
-    to collect data on Bugzilla products and components
-    """
-
-    def __init__(self):
-        super().__init__()
-        self._bz_querier = None
-
-    @property
-    def bz_querier(self):
-        if self._bz_querier is None:
-            self._bz_querier = BugzillaQuerier()
-        return self._bz_querier
-
-    def free_queriers(self):
-        self._bz_querier = None
-
-    def collect(self):
-        """
-        collector run handler
-        """
-        start_dt = timezone.now()
-
-        products = {}
-        product_names = (
-            # when fetching Fedora the connection often hangs (maybe to much data)
-            # and we do not add CCs to the community stuff so we can ignore it
-            PsModule.objects.exclude(ps_product__business_unit="Community")
-            .filter(bts_name="bugzilla")
-            .values_list("bts_key", flat=True)
-            .distinct()
-        )
-        for product_name in product_names:
-            # we need to fetch the products one by one or the connection hangs
-            product = self.bz_querier.get_product_with_components(product_name)
-
-            if product is None:
-                continue
-
-            products[product["name"]] = [
-                {
-                    "name": component["name"],
-                    "default_owner": component["default_assigned_to"],
-                    "default_cc": component["default_cc"],
-                }
-                for component in product["components"]
-            ]
-
-        self.update_metadata(products)
-
-        # Remove querier objects and close unneeded connection when collector task is finished
-        self.free_queriers()
-
-        self.store(updated_until_dt=start_dt)
-        logger.info(f"{self.name} is updated until {start_dt}")
-        return f"{self.name} is updated until {start_dt}: {len(product_names)} Bugzilla products' metadata fetched"
-
-    @transaction.atomic
-    def update_metadata(self, products):
-        """
-        remove old and store new Bugzilla metadata
-
-        as we first remove the old data and only then save the new data it should
-        happen as an atomic transaction to prevent some invalid midterm state
-        """
-        BugzillaProduct.objects.all().delete()
-        BugzillaComponent.objects.all().delete()
-
-        for product_name, components in products.items():
-            product = BugzillaProduct(name=product_name)
-            product.save()
-
-            for component in components:
-                BugzillaComponent(product=product, **component).save()

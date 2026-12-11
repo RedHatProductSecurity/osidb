@@ -7,7 +7,6 @@ from django.utils import timezone
 from freezegun import freeze_time
 
 from apps.bbsync.constants import RHSCL_BTS_KEY
-from apps.bbsync.models import BugzillaComponent, BugzillaProduct
 from collectors.bzimport.constants import FLAW_PLACEHOLDER_KEYWORD
 from osidb.acls import ACL
 from osidb.constants import BZ_ID_SENTINEL
@@ -2875,51 +2874,6 @@ class TestFlawValidators:
         flaw_ack = FlawAcknowledgmentFactory(flaw=flaw)
         assert FlawAcknowledgment.objects.count() == 1
         assert flaw_ack.valid_alerts.filter(name="public_source_no_ack").exists()
-
-    @pytest.mark.parametrize(
-        "is_same_product_name, should_raise",
-        [
-            (False, True),
-            (True, False),
-        ],
-    )
-    @pytest.mark.parametrize(
-        "ps_component,is_rhscl",
-        [
-            ("test-module", False),
-            ("rhscl-custom-collection-test-module", True),
-        ],
-    )
-    def test_validate_unknown_component(
-        self, is_same_product_name, should_raise, ps_component, is_rhscl
-    ):
-        """
-        Test that a flaw affecting a component not tracked in Bugzilla raises
-        alert if its not an override set in Product Definitions.
-        """
-        bts_key = "Not a RHSCL" if not is_rhscl else RHSCL_BTS_KEY
-        ps_module = PsModuleFactory(
-            name="test-ps-module",
-            bts_name="bugzilla",
-            bts_key=bts_key,
-            default_component="",
-        )
-        ps_update_stream = PsUpdateStreamFactory(
-            ps_module=ps_module, collections=["rhscl-custom-collection"]
-        )
-        product_name = (
-            ps_module.bts_key if is_same_product_name else "other-test-module"
-        )
-        bz_product = BugzillaProduct(name=product_name)
-        bz_product.save()
-        BugzillaComponent(name="test-module", product=bz_product).save()
-        affect = AffectFactory(
-            ps_update_stream=ps_update_stream.name, ps_component=ps_component
-        )
-
-        assert should_raise == bool(
-            affect.valid_alerts.filter(name="flaw_affects_unknown_component").exists()
-        )
 
     def test_dry_run_validations(self, private_source, public_source):
         """
