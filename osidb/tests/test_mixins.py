@@ -756,7 +756,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
         flaw.refresh_from_db()
@@ -774,7 +774,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
         assert flaw.workflow_state == "DONE"
@@ -840,7 +840,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
 
@@ -859,7 +859,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
 

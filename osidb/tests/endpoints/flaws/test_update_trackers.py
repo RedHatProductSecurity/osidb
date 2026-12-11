@@ -332,8 +332,11 @@ class TestEndpointsFlawsUpdateTrackers:
         test_api_uri,
     ):
         """
-        test that a Bugzilla tracker which product was migrated
-        to Jira project is skipped during a tracker sync
+        test that Bugzilla trackers are not synced to Bugzilla on a flaw change
+
+        Bugzilla trackers are create-only community trackers filed via the tracker
+        API; a flaw change never triggers a Bugzilla tracker sync (only Jira
+        trackers are synced on a flaw/affect change)
         """
         flaw = FlawFactory(impact="IMPORTANT")
         ps_module1 = PsModuleFactory(bts_name="bugzilla")
@@ -345,7 +348,7 @@ class TestEndpointsFlawsUpdateTrackers:
             resolution=Affect.AffectResolution.DELEGATED,
             ps_update_stream=ps_update_stream1.name,
         )
-        tracker1 = TrackerFactory(
+        TrackerFactory(
             affects=[affect1],
             embargoed=flaw.embargoed,
             ps_update_stream=ps_update_stream1.name,
@@ -391,7 +394,5 @@ class TestEndpointsFlawsUpdateTrackers:
                 HTTP_JIRA_API_KEY="SECRET",
             )
             assert response.status_code == status.HTTP_200_OK
-            assert (
-                mock_save.call_count == 1
-            )  # no mismatched trackers attempted to be saved
-            assert tracker1.uuid == mock_save.call_args_list[0][0][0].tracker.uuid
+            # Bugzilla trackers are never synced to Bugzilla on a flaw change
+            assert mock_save.call_count == 0

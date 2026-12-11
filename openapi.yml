@@ -4087,11 +4087,6 @@ paths:
       description: View for the flaw model adapted to affects v1
       parameters:
       - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
-      - in: header
         name: Jira-Api-Key
         schema:
           type: string
@@ -4323,11 +4318,6 @@ paths:
     post:
       operationId: osidb_api_v1_flaws_acknowledgments_create
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -4429,11 +4419,6 @@ paths:
     put:
       operationId: osidb_api_v1_flaws_acknowledgments_update
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -4484,11 +4469,6 @@ paths:
       operationId: osidb_api_v1_flaws_acknowledgments_destroy
       description: Destroy the instance and proxy the delete to Bugzilla
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -4745,11 +4725,6 @@ paths:
     post:
       operationId: osidb_api_v1_flaws_cvss_scores_create
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -4851,11 +4826,6 @@ paths:
     put:
       operationId: osidb_api_v1_flaws_cvss_scores_update
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -4906,11 +4876,6 @@ paths:
       operationId: osidb_api_v1_flaws_cvss_scores_destroy
       description: Destroy the instance and proxy the delete to Bugzilla
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -5382,11 +5347,6 @@ paths:
     post:
       operationId: osidb_api_v1_flaws_package_versions_create
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -5488,11 +5448,6 @@ paths:
     put:
       operationId: osidb_api_v1_flaws_package_versions_update
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -5543,11 +5498,6 @@ paths:
       operationId: osidb_api_v1_flaws_package_versions_destroy
       description: Destroy the instance and proxy the delete to Bugzilla
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -5593,11 +5543,6 @@ paths:
         To change workflow state, update the flaw data directly (assign owner, create
         affects, file trackers, etc.). Classification will update automatically.
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: header
         name: Jira-Api-Key
         schema:
@@ -5843,11 +5788,6 @@ paths:
     post:
       operationId: osidb_api_v1_flaws_references_create
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -5949,11 +5889,6 @@ paths:
     put:
       operationId: osidb_api_v1_flaws_references_update
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -6004,11 +5939,6 @@ paths:
       operationId: osidb_api_v1_flaws_references_destroy
       description: Destroy the instance and proxy the delete to Bugzilla
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -6053,11 +5983,6 @@ paths:
 
         Rejection is driven by a flaw data TODO.
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: header
         name: Jira-Api-Key
         schema:
@@ -6105,11 +6030,6 @@ paths:
         workflow and state.
       parameters:
       - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
-      - in: header
         name: Jira-Api-Key
         schema:
           type: string
@@ -6155,11 +6075,6 @@ paths:
         for the current state are no longer met, classification will automatically
         revert to the appropriate state.
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: header
         name: Jira-Api-Key
         schema:
@@ -6285,11 +6200,6 @@ paths:
       operationId: osidb_api_v1_flaws_update
       description: View for the flaw model adapted to affects v1
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: header
         name: Jira-Api-Key
         schema:
@@ -9097,11 +9007,6 @@ paths:
       operationId: osidb_api_v2_affects_create
       parameters:
       - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
-      - in: header
         name: Jira-Api-Key
         schema:
           type: string
@@ -9515,11 +9420,6 @@ paths:
     delete:
       operationId: osidb_api_v2_affects_cvss_scores_destroy
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: affect_id
         schema:
@@ -9615,11 +9515,6 @@ paths:
       operationId: osidb_api_v2_affects_update
       parameters:
       - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
-      - in: header
         name: Jira-Api-Key
         schema:
           type: string
@@ -9670,11 +9565,6 @@ paths:
       operationId: osidb_api_v2_affects_destroy
       description: Destroy the instance and proxy the delete to Bugzilla
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: uuid
         schema:
@@ -9711,12 +9601,6 @@ paths:
 
         Valid affects are created via bulk_create; invalid or duplicate
         entries are skipped and reported in the ``failed`` list.
-      parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       tags:
       - osidb
       requestBody:
@@ -9762,11 +9646,6 @@ paths:
       operationId: osidb_api_v2_affects_bulk_update
       description: Bulk update endpoint. Expects a list of dict Affect objects.
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: header
         name: Jira-Api-Key
         schema:
@@ -9816,12 +9695,6 @@ paths:
     delete:
       operationId: osidb_api_v2_affects_bulk_destroy
       description: Bulk delete endpoint. Expects a list of Affect uuids.
-      parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       tags:
       - osidb
       security:
@@ -11709,11 +11582,6 @@ paths:
       operationId: osidb_api_v2_flaws_create
       parameters:
       - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
-      - in: header
         name: Jira-Api-Key
         schema:
           type: string
@@ -12128,11 +11996,6 @@ paths:
       operationId: osidb_api_v2_flaws_cvss_scores_destroy
       description: Destroy the instance and proxy the delete to Bugzilla
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: path
         name: flaw_id
         schema:
@@ -12446,11 +12309,6 @@ paths:
     put:
       operationId: osidb_api_v2_flaws_update
       parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
       - in: header
         name: Jira-Api-Key
         schema:
