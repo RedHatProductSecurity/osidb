@@ -1086,7 +1086,8 @@ class TestMultiMixinIntegration:
             component_overrides="",
             default_component="kernel",
             public_description="Fedora",
-            ps_product=PsProductFactory(),
+            # Bugzilla trackers are filed for community products only
+            ps_product=PsProductFactory(business_unit="Community"),
             bts_groups={"public": [], "embargoed": []},
         )
         ps_module.save()
