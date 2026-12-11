@@ -202,6 +202,73 @@ def upstream_purls_mistune_pypi():
 
 
 @pytest.fixture
+def upstream_purls_curl_linux():
+    """OSV upstream_purls entry for curl (introduced 7.75.0, fixed 8.22.0).
+
+    The range from CVE-2026-86409 as Aegis supplies it (OSIDB-5953): curl's
+    base version 7.61.1 in RHEL falls below the introduced bound although
+    the vulnerable SigV4 code was backported.
+    """
+    return [
+        {
+            "purl": "pkg:generic/curl",
+            "name": "curl",
+            "ecosystem": "Linux",
+            "ranges": [
+                {
+                    "type": "ECOSYSTEM",
+                    "events": [{"introduced": "7.75.0"}, {"fixed": "8.22.0"}],
+                }
+            ],
+            "versions": [],
+        }
+    ]
+
+
+@pytest.fixture
+def upstream_purls_curl_linux_open_ended():
+    """OSV upstream_purls entry for curl introduced at 7.75.0 with no fix."""
+    return [
+        {
+            "purl": "pkg:generic/curl",
+            "name": "curl",
+            "ecosystem": "Linux",
+            "ranges": [
+                {
+                    "type": "ECOSYSTEM",
+                    "events": [{"introduced": "7.75.0"}],
+                }
+            ],
+            "versions": [],
+        }
+    ]
+
+
+@pytest.fixture
+def upstream_purls_curl_linux_disjoint():
+    """OSV upstream_purls entry for curl with two disjoint fixed ranges."""
+    return [
+        {
+            "purl": "pkg:generic/curl",
+            "name": "curl",
+            "ecosystem": "Linux",
+            "ranges": [
+                {
+                    "type": "ECOSYSTEM",
+                    "events": [
+                        {"introduced": "7.75.0"},
+                        {"fixed": "7.88.0"},
+                        {"introduced": "8.1.0"},
+                        {"fixed": "8.22.0"},
+                    ],
+                }
+            ],
+            "versions": [],
+        }
+    ]
+
+
+@pytest.fixture
 def upstream_purls_nuget():
     """OSV upstream_purls entry for Magick.NET (NuGet ecosystem, fixed at 14.10.3)."""
     return [

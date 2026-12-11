@@ -5,7 +5,7 @@ Adapts the OsvPackageInfo / _extract_osv_packages logic from vulncli/intake.py
 to work directly on the upstream_purls list stored in UpstreamData (no HTTP
 fetch needed — the data is already present in the database).
 
-Depends on lib_newtopia (>= 1.2.0) for version comparison.
+Depends on lib_newtopia (>= 1.2.1) for version comparison.
 """
 
 from __future__ import annotations
@@ -100,6 +100,64 @@ class OsvPackageInfo:
             fixed=self.fixed,
             last_affected=self.last_affected,
         ).to_expr()
+
+
+@dataclass(frozen=True)
+class FixBounds:
+    """First-fixed versions the RPM upper-bound policy may trust (OSIDB-5953).
+
+    A first-fixed version ("upper bound" of a range) is the only bound the
+    policy trusts for a direct RPM build: RHEL backports can add vulnerable
+    code without changing the base version, so an introduced bound never
+    proves an RPM unaffected — while a build at or above a first-fixed
+    version carries that fix in its upstream lineage and conclusively lacks
+    the vulnerable code.
+
+    ``versions`` holds every distinct ``fixed`` version in the evidence, in
+    deterministic order — empty when no range group carries a ``fixed``
+    event at all (introduced-only or ``last_affected`` evidence, an explicit
+    affected-versions list).  ``all_bounded`` is true only when every range
+    group carries a ``fixed`` event: with an open-ended or
+    ``last_affected`` group present, no build can be conclusively at or
+    above every fix, so only the "below every fix" region stays usable.
+    """
+
+    versions: tuple[str, ...] = ()
+    all_bounded: bool = False
+
+
+def resolve_fix_bounds(pkg_info: OsvPackageInfo) -> FixBounds:
+    """Collect the first-fixed versions the RPM upper-bound policy may trust.
+
+    Identical groups (e.g. a SEMVER and an ECOSYSTEM range restating one
+    interval) collapse naturally into the set. The versions are ordered
+    lexicographically — only for deterministic range expressions and
+    assist_meta; the comparison engine interprets them itself. The legacy
+    single-range fields are used when ``range_groups`` is absent.
+    """
+    if pkg_info.range_groups:
+        groups: list[_RangeGroup] = list(pkg_info.range_groups)
+    else:
+        groups = [
+            _RangeGroup(
+                introduced=pkg_info.introduced,
+                fixed=pkg_info.fixed,
+                last_affected=pkg_info.last_affected,
+            )
+        ]
+
+    fixed_versions: set[str] = set()
+    all_bounded = bool(groups)
+    for group in groups:
+        fixed = group.fixed.strip()
+        if fixed:
+            fixed_versions.add(fixed)
+        else:
+            all_bounded = False
+    return FixBounds(
+        versions=tuple(sorted(fixed_versions)),
+        all_bounded=all_bounded,
+    )
 
 
 def osv_entry_to_package_info(entry: dict) -> OsvPackageInfo:

@@ -445,6 +445,379 @@ def test_sync_creates_affected_when_version_in_range(
     assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
 
 
+# ── RPM upper-bound policy (OSIDB-5953) ───────────────────────────────────────
+
+
+def _script_own_rpm_row(
+    script,
+    purl,
+    *,
+    raw_version,
+    upstream_version,
+    full_range_status,
+    upper_bound_status,
+):
+    """Script one direct RPM build row evaluated against a range.
+
+    ``full_range_status`` answers the whole upstream range; the RPM
+    upper-bound policy re-compares the same row against ``"< fix>"`` only,
+    which ``upper_bound_status`` answers. The candidate testifies that the
+    row's comparable version is the component's own RPM build.
+    """
+    script.set_verdict(purl, full_range_status, upstream_version)
+    script.set_verdict(
+        purl, upper_bound_status, upstream_version, range_expr="< 8.22.0"
+    )
+    script.set_candidates(purl, [(raw_version, "rpm", "purl")])
+    script.set_extraction(raw_version, "rpm", upstream_version)
+
+
+def test_sync_rpm_build_below_introduction_is_affected(
+    monkeypatch, ace_enabled, mock_querier, result, upstream_purls_curl_linux
+):
+    """OSIDB-5953: an RPM build whose base version is below the upstream
+    introduced bound must not be NOTAFFECTED — backports can add the
+    vulnerable code without changing the base version (CVE-2026-86409).
+    Only the version where the CVE was fixed may rule the RPM out.
+    """
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+
+    purl = "pkg:rpm/redhat/curl@7.61.1-14.el9_2?arch=src"
+    # The full-range comparison clears the build on the untrusted lower
+    # bound; the upper-bound-only comparison must not.
+    _script_own_rpm_row(
+        ace_enabled,
+        purl,
+        raw_version="7.61.1-14.el9_2",
+        upstream_version="7.61.1",
+        full_range_status=StubOsvStatus.NOT_AFFECTED,
+        upper_bound_status=StubOsvStatus.AFFECTED,
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"curl": [result("rhel-9.8.z", purl)]}),
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 0
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == "affected"
+    assert affect.assist_meta["osv_version_checked"] == "7.61.1"
+    assert affect.assist_meta["osv_range_used"] == ">= 7.75.0, < 8.22.0"
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
+
+
+def test_sync_rpm_build_at_or_above_fix_is_not_affected(
+    monkeypatch, ace_enabled, mock_querier, result, upstream_purls_curl_linux
+):
+    """At or above the fix boundary the vulnerable code is gone: NOTAFFECTED
+    keeps its justification (OSIDB-5953)."""
+    flaw = FlawFactory(
+        components=["curl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+
+    purl = "pkg:rpm/redhat/curl@8.22.0-1.el9?arch=src"
+    _script_own_rpm_row(
+        ace_enabled,
+        purl,
+        raw_version="8.22.0-1.el9",
+        upstream_version="8.22.0",
+        full_range_status=StubOsvStatus.NOT_AFFECTED,
+        upper_bound_status=StubOsvStatus.NOT_AFFECTED,
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"curl": [result("rhel-9.8.z", purl)]}),
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 1
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
+    assert (
+        affect.not_affected_justification
+        == NotAffectedJustification.VULN_CODE_NOT_PRESENT
+    )
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
+
+
+def test_sync_rpm_build_in_range_stays_affected(
+    monkeypatch, ace_enabled, mock_querier, result, upstream_purls_curl_linux
+):
+    """A version inside the range is below the fix too: stays affected."""
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+
+    purl = "pkg:rpm/redhat/curl@8.0.1-1.el9?arch=src"
+    _script_own_rpm_row(
+        ace_enabled,
+        purl,
+        raw_version="8.0.1-1.el9",
+        upstream_version="8.0.1",
+        full_range_status=StubOsvStatus.AFFECTED,
+        upper_bound_status=StubOsvStatus.AFFECTED,
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"curl": [result("rhel-9.8.z", purl)]}),
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
+
+
+@pytest.mark.parametrize("row_version", ["7.61.1", "9.5.0"])
+def test_sync_rpm_build_introduced_only(
+    monkeypatch,
+    ace_enabled,
+    mock_querier,
+    result,
+    upstream_purls_curl_linux_open_ended,
+    row_version,
+):
+    """With no fixed version anywhere the evidence has no boundary the RPM
+    policy trusts: an out-of-range (below-introduction) verdict is
+    inconclusive, but an in-range verdict still confirms affectedness
+    (OSIDB-5953)."""
+    if row_version == "9.5.0":
+        PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux_open_ended)
+
+    purl = f"pkg:rpm/redhat/curl@{row_version}-1.el9?arch=src"
+    # The row is the component's own RPM build; the open-ended range
+    # ">= 7.75.0" clears 7.61.1 (the untrusted lower bound) and confirms
+    # 9.5.0 as in range.
+    ace_enabled.set_candidates(purl, [(f"{row_version}-1.el9", "rpm", "purl")])
+    ace_enabled.set_extraction(f"{row_version}-1.el9", "rpm", row_version)
+    ace_enabled.set_verdict(
+        purl,
+        StubOsvStatus.AFFECTED
+        if row_version == "9.5.0"
+        else StubOsvStatus.NOT_AFFECTED,
+        row_version,
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"curl": [result("rhel-9.8.z", purl)]}),
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.assist_meta["rpm_upper_bound_skipped"] == "no_fix_boundary"
+    if row_version == "7.61.1":
+        assert stats["marked_notaffected"] == 0
+        assert affect.affectedness == Affect.AffectAffectedness.NEW
+        assert affect.resolution == Affect.AffectResolution.NOVALUE
+        assert not affect.not_affected_justification
+        assert affect.assist_meta["osv_status"] == "unknown"
+        assert affect.assist_meta["osv_version_checked"] is None
+        assert WorkflowLabel.objects.filter(
+            flaw=flaw, name=LABEL_MANUAL_TRIAGE
+        ).exists()
+    else:
+        # The introduced bound can confirm affectedness; it just can never
+        # rule a build out (OSIDB-5953).
+        assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+        assert affect.assist_meta["osv_status"] == "affected"
+        assert affect.assist_meta["osv_version_checked"] == "9.5.0"
+        assert not WorkflowLabel.objects.filter(
+            flaw=flaw, name=LABEL_MANUAL_TRIAGE
+        ).exists()
+
+
+@pytest.mark.parametrize(
+    ("row_version", "expected_affectedness", "expected_meta"),
+    [
+        # Below every known fix: no fix can be in the build's lineage.
+        (
+            "7.61.1",
+            Affect.AffectAffectedness.AFFECTED,
+            {"rpm_fix_bounds": ["7.88.0", "8.22.0"]},
+        ),
+        # Between the fix boundaries of disjoint release branches: which
+        # bound applies is not established.
+        (
+            "8.0.1",
+            Affect.AffectAffectedness.NEW,
+            {"rpm_upper_bound_skipped": "ambiguous_fix_boundary"},
+        ),
+        # At or above every known fix: conclusively fixed.
+        (
+            "8.23.0",
+            Affect.AffectAffectedness.NOTAFFECTED,
+            {"rpm_fix_bounds": ["7.88.0", "8.22.0"]},
+        ),
+    ],
+)
+def test_sync_rpm_build_disjoint_fixes_regions(
+    monkeypatch,
+    ace_enabled,
+    mock_querier,
+    result,
+    upstream_purls_curl_linux_disjoint,
+    row_version,
+    expected_affectedness,
+    expected_meta,
+):
+    """Disjoint release-branch fixes decide per region (OSIDB-5953): below
+    every fix the build resolves as affected, at or above every fix it is
+    NOTAFFECTED, and the gap between fixes stays inconclusive."""
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux_disjoint)
+
+    purl = f"pkg:rpm/redhat/curl@{row_version}-1.el9?arch=src"
+    raw_version = f"{row_version}-1.el9"
+    ace_enabled.set_candidates(purl, [(raw_version, "rpm", "purl")])
+    ace_enabled.set_extraction(raw_version, "rpm", row_version)
+    # The full ranges clear all three versions (7.61.1 below the first
+    # introduction, 8.0.1 and 8.23.0 outside both branch intervals) — the
+    # fix-boundary comparisons decide instead.
+    ace_enabled.set_verdict(purl, StubOsvStatus.NOT_AFFECTED, row_version)
+    ace_enabled.set_verdict(
+        purl,
+        StubOsvStatus.AFFECTED
+        if row_version == "7.61.1"
+        else StubOsvStatus.NOT_AFFECTED,
+        row_version,
+        range_expr="< 7.88.0, < 8.22.0",
+    )
+    ace_enabled.set_verdict(
+        purl,
+        StubOsvStatus.AFFECTED
+        if row_version in ("7.61.1", "8.0.1")
+        else StubOsvStatus.NOT_AFFECTED,
+        row_version,
+        range_expr="< 7.88.0 || < 8.22.0",
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"curl": [result("rhel-9.8.z", purl)]}),
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == expected_affectedness
+    for key, value in expected_meta.items():
+        assert affect.assist_meta[key] == value
+    if expected_affectedness == Affect.AffectAffectedness.NOTAFFECTED:
+        assert stats["marked_notaffected"] == 1
+        assert (
+            affect.not_affected_justification
+            == NotAffectedJustification.VULN_CODE_NOT_PRESENT
+        )
+    elif expected_affectedness == Affect.AffectAffectedness.NEW:
+        assert stats["marked_notaffected"] == 0
+        assert affect.resolution == Affect.AffectResolution.NOVALUE
+        assert not affect.not_affected_justification
+        assert affect.assist_meta["osv_status"] == "unknown"
+        assert affect.assist_meta["osv_version_checked"] is None
+        assert WorkflowLabel.objects.filter(
+            flaw=flaw, name=LABEL_MANUAL_TRIAGE
+        ).exists()
+
+
+def test_sync_dependency_copy_keeps_full_range_verdict(
+    monkeypatch, ace_enabled, mock_querier, result, upstream_purls_curl_linux
+):
+    """A dependency match is judged by the embedded copy's own version with
+    full-range semantics; the RPM upper-bound policy never applies to it."""
+    flaw = FlawFactory(
+        components=["curl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+
+    purl = "pkg:oci/parent-container?repository_url=registry.redhat.io/parent"
+    ace_enabled.set_verdict(purl, StubOsvStatus.NOT_AFFECTED, "7.61.1")
+    ace_enabled.set_candidates(purl, [("7.61.1-14.el8.x86_64", "rpm", "dependency")])
+    ace_enabled.set_extraction("7.61.1-14.el8.x86_64", "rpm", "7.61.1")
+    row = result(
+        "rhel-9.8.z",
+        purl,
+        sources=[
+            SimpleNamespace(
+                dependencies=[
+                    SimpleNamespace(
+                        version="7.61.1-14.el8.x86_64", name="curl", ecosystem="rpm"
+                    )
+                ]
+            )
+        ],
+    )
+    monkeypatch.setattr("apps.ace.tasks.NewtopiaQuerier", mock_querier({"curl": [row]}))
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 1
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
+    assert "rpm_upper_bound" not in affect.assist_meta
+    assert "rpm_upper_bound_skipped" not in affect.assist_meta
+
+
+def test_sync_non_rpm_build_keeps_full_range_verdict(
+    monkeypatch, ace_enabled, mock_querier, result
+):
+    """The upper-bound policy is RPM-specific: an own-build match in another
+    packaging ecosystem keeps full-range semantics."""
+    flaw = FlawFactory(
+        components=["leftpad"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(
+        flaw=flaw,
+        upstream_purls=[
+            {
+                "purl": "pkg:npm/leftpad",
+                "name": "leftpad",
+                "ecosystem": "npm",
+                "ranges": [
+                    {
+                        "type": "SEMVER",
+                        "events": [{"introduced": "1.5.0"}, {"fixed": "2.0.0"}],
+                    }
+                ],
+                "versions": [],
+            }
+        ],
+    )
+
+    purl = "pkg:npm/leftpad@1.0.0"
+    ace_enabled.set_verdict(purl, StubOsvStatus.NOT_AFFECTED, "1.0.0")
+    ace_enabled.set_candidates(purl, [("1.0.0", "npm", "purl")])
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"leftpad": [result("rhel-9.8.z", purl)]}),
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 1
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
+    assert "rpm_upper_bound" not in affect.assist_meta
+
+
 def test_sync_no_upstream_match_requires_manual_triage(
     monkeypatch, ace_enabled, mock_querier, result
 ):
@@ -554,7 +927,7 @@ def test_sync_unresolved_osv_status_requires_manual_triage(
 
     monkeypatch.setattr(
         "apps.ace.tasks._osv_version_status",
-        lambda *args, **kwargs: (osv_status, "< 3.3.0", "3.3.3"),
+        lambda *args, **kwargs: (osv_status, "< 3.3.0", "3.3.3", {}),
     )
     monkeypatch.setattr(
         "apps.ace.tasks.NewtopiaQuerier",
@@ -3219,7 +3592,8 @@ def test_hummingbird_sync_resolves_other_non_negative_osv_statuses(
         ),
     )
     monkeypatch.setattr(
-        "apps.ace.tasks._osv_version_status", lambda *args, **kwargs: (status, "", "")
+        "apps.ace.tasks._osv_version_status",
+        lambda *args, **kwargs: (status, "", "", {}),
     )
 
     sync_hummingbird_affects(str(flaw.uuid))
@@ -3230,6 +3604,77 @@ def test_hummingbird_sync_resolves_other_non_negative_osv_statuses(
     assert affect.resolution == Affect.AffectResolution.DELEGATED
     assert status.value in affect.affectedness_explanation
     assert "tracker" in affect.affectedness_explanation
+    assert not WorkflowLabel.objects.filter(flaw=flaw).exists()
+
+
+def test_hummingbird_rpm_build_below_introduction_is_affected(
+    monkeypatch, ace_enabled, mock_querier, result, upstream_purls_curl_linux
+):
+    """OSIDB-5953: the RPM upper-bound policy reaches Hummingbird ranging, but
+    not its resolution policy — a below-introduction RPM build stops being
+    NOTAFFECTED and falls back to AFFECTED/DELEGATED as usual."""
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    module = PsModuleFactory(name="hummingbird-1", bts_key="HUM")
+    stream = PsUpdateStreamFactory(
+        name="hummingbird-1", ps_module=module, default_to_ps_module=module
+    )
+    flaw = FlawFactory(components=["curl"], workflow_state="NEW")
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+
+    purl = "pkg:rpm/redhat/curl@7.61.1-1.hum1?arch=src"
+    _script_own_rpm_row(
+        ace_enabled,
+        purl,
+        raw_version="7.61.1-1.hum1",
+        upstream_version="7.61.1",
+        full_range_status=StubOsvStatus.NOT_AFFECTED,
+        upper_bound_status=StubOsvStatus.AFFECTED,
+    )
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"curl": [result(stream.name, purl)]}),
+    )
+
+    sync_hummingbird_affects(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.resolution == Affect.AffectResolution.DELEGATED
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
+    assert not WorkflowLabel.objects.filter(flaw=flaw).exists()
+
+
+def test_hummingbird_rpm_build_without_fix_boundary_stays_delegated(
+    monkeypatch, ace_enabled, mock_querier, result, upstream_purls_curl_linux_open_ended
+):
+    """An inconclusive RPM verdict (no fix boundary) must keep Hummingbird's
+    AFFECTED/DELEGATED fallback, never degrade to NEW (OSIDB-5953)."""
+    from apps.ace.tasks import sync_hummingbird_affects
+
+    module = PsModuleFactory(name="hummingbird-1", bts_key="HUM")
+    stream = PsUpdateStreamFactory(
+        name="hummingbird-1", ps_module=module, default_to_ps_module=module
+    )
+    flaw = FlawFactory(components=["curl"], workflow_state="NEW")
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux_open_ended)
+
+    purl = "pkg:rpm/redhat/curl@7.61.1-1.hum1?arch=src"
+    ace_enabled.set_verdict(purl, StubOsvStatus.NOT_AFFECTED, "7.61.1")
+    ace_enabled.set_candidates(purl, [("7.61.1-1.hum1", "rpm", "purl")])
+    ace_enabled.set_extraction("7.61.1-1.hum1", "rpm", "7.61.1")
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier",
+        mock_querier({"curl": [result(stream.name, purl)]}),
+    )
+
+    sync_hummingbird_affects(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.assist_meta["osv_status"] == "unknown"
+    assert affect.assist_meta["rpm_upper_bound_skipped"] == "no_fix_boundary"
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.resolution == Affect.AffectResolution.DELEGATED
     assert not WorkflowLabel.objects.filter(flaw=flaw).exists()
 
 
@@ -4612,10 +5057,12 @@ def test_sync_downstream_versions_list_membership(monkeypatch, ace_enabled):
     assert out_list.affectedness == Affect.AffectAffectedness.NOTAFFECTED
 
 
-def test_sync_downstream_versions_list_keeps_upstream_prerelease(
+def test_sync_downstream_versions_list_dep_copy_keeps_upstream_prerelease(
     monkeypatch, ace_enabled
 ):
-    """Sibling versions keep dashed prereleases; rpm override applies only to builds."""
+    """Sibling versions keep dashed prereleases; rpm override applies only to
+    the embedded copy's version, and a dependency match keeps full-range
+    membership semantics (OSIDB-5953 limits the RPM policy to own builds)."""
     PsUpdateStreamFactory(name="rhel-9.8.z")
     ranges = [{"source_component": "leftpad", "versions": ["1.0.0-beta1"]}]
     flaw = FlawFactory(
@@ -4639,21 +5086,34 @@ def test_sync_downstream_versions_list_keeps_upstream_prerelease(
         [
             _catalog_hit(
                 "rhel-9.8.z",
-                "pkg:rpm/redhat/leftpad@1.0.0-1.el9?arch=src",
+                "pkg:oci/leftpad-container?repository_url=registry.redhat.io/leftpad",
                 source_component="leftpad",
+                build_name="leftpad-container",
+                sources=[
+                    SimpleNamespace(
+                        dependencies=[
+                            SimpleNamespace(
+                                version="1.0.0-1.el9.x86_64",
+                                name="leftpad",
+                                ecosystem="rpm",
+                            )
+                        ]
+                    )
+                ],
             )
         ],
     )
-    # Only the rpm build's own version is a candidate; the engine normalizes
-    # it to the upstream "1.0.0" (epoch/release stripped) while the sibling
-    # list keeps its dashed prerelease. The rpm mapping for the prerelease
-    # guards the ACE side: if the rpm override were wrongly applied to
-    # sibling versions too, "1.0.0-beta1" would collapse to "1.0.0", match,
-    # and flip the verdict to AFFECTED.
+    # Only the embedded rpm copy is a candidate; the engine normalizes it to
+    # the upstream "1.0.0" (epoch/release stripped) while the sibling list
+    # keeps its dashed prerelease. The rpm mapping for the prerelease guards
+    # the ACE side: if the rpm override were wrongly applied to sibling
+    # versions too, "1.0.0-beta1" would collapse to "1.0.0", match, and flip
+    # the verdict to AFFECTED.
     ace_enabled.set_candidates(
-        "pkg:rpm/redhat/leftpad@1.0.0-1.el9?arch=src", [("1.0.0-1.el9", "rpm")]
+        "pkg:oci/leftpad-container?repository_url=registry.redhat.io/leftpad",
+        [("1.0.0-1.el9.x86_64", "rpm", "dependency")],
     )
-    ace_enabled.set_extraction("1.0.0-1.el9", "rpm", "1.0.0")
+    ace_enabled.set_extraction("1.0.0-1.el9.x86_64", "rpm", "1.0.0")
     ace_enabled.set_extraction("1.0.0-beta1", "rpm", "1.0.0")
 
     sync_flaw_affects_from_newcli(str(flaw.uuid))
@@ -4662,6 +5122,239 @@ def test_sync_downstream_versions_list_keeps_upstream_prerelease(
     assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
     assert affect.assist_meta["osv_versions"] == ["1.0.0-beta1"]
     assert affect.assist_meta["osv_version_checked"] == "1.0.0"
+    assert "rpm_upper_bound_skipped" not in affect.assist_meta
+
+
+def test_sync_downstream_versions_list_rpm_hit_not_in_list_requires_triage(
+    monkeypatch, ace_enabled
+):
+    """OSIDB-5953: an explicit versions list identifies no first-fixed
+    version, so a direct RPM hit absent from it must not be NOTAFFECTED."""
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    ranges = [{"source_component": "leftpad", "versions": ["1.2.3"]}]
+    flaw = FlawFactory(
+        components=["leftpad"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "leftpad",
+                    "build_type": "rpm",
+                    "source_component": "leftpad",
+                }
+            ],
+            ranges=ranges,
+        ),
+    )
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/leftpad@9.9.9-1.el9?arch=src",
+                source_component="leftpad",
+            )
+        ],
+    )
+    # The engine identifies the row as the component's own RPM build.
+    ace_enabled.set_candidates(
+        "pkg:rpm/redhat/leftpad@9.9.9-1.el9?arch=src", [("9.9.9-1.el9", "rpm", "purl")]
+    )
+    ace_enabled.set_extraction("9.9.9-1.el9", "rpm", "9.9.9")
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.NEW
+    assert affect.resolution == Affect.AffectResolution.NOVALUE
+    assert not affect.not_affected_justification
+    assert affect.assist_meta["osv_status"] == "unknown"
+    assert affect.assist_meta["osv_version_checked"] is None
+    assert affect.assist_meta["rpm_upper_bound_skipped"] == "no_fix_boundary"
+    assert WorkflowLabel.objects.filter(flaw=flaw, name=LABEL_MANUAL_TRIAGE).exists()
+
+
+def test_sync_downstream_osv_range_rpm_hit_below_introduction_is_affected(
+    monkeypatch, ace_enabled, upstream_purls_curl_linux
+):
+    """OSIDB-5953 through the downstream catalog: the stored OSV range clears
+    an RPM build on the untrusted lower bound, the catalog must not — the
+    upper-bound verdict decides."""
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "curl",
+                    "build_type": "rpm",
+                    "source_component": "curl",
+                }
+            ],
+            ranges=[],
+        ),
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/curl@7.61.1-14.el9_2?arch=src",
+                source_component="curl",
+            )
+        ],
+    )
+    _script_own_rpm_row(
+        ace_enabled,
+        "pkg:rpm/redhat/curl@7.61.1-14.el9_2?arch=src",
+        raw_version="7.61.1-14.el9_2",
+        upstream_version="7.61.1",
+        full_range_status=StubOsvStatus.NOT_AFFECTED,
+        upper_bound_status=StubOsvStatus.AFFECTED,
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["range_source"] == "osv"
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
+
+
+def test_sync_downstream_sibling_range_rpm_hit_below_introduction_is_affected(
+    monkeypatch, ace_enabled
+):
+    """OSIDB-5953 with sibling description-extract ranges: the same
+    upper-bound rule applies once an OSV/CVE.org range was not matched."""
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "curl",
+                    "build_type": "rpm",
+                    "source_component": "curl",
+                }
+            ],
+            ranges=[
+                {
+                    "source_component": "curl",
+                    "ranges": [
+                        {
+                            "type": "ECOSYSTEM",
+                            "events": [
+                                {"introduced": "7.75.0"},
+                                {"fixed": "8.22.0"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        ),
+    )
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                "pkg:rpm/redhat/curl@7.61.1-14.el9_2?arch=src",
+                source_component="curl",
+            )
+        ],
+    )
+    _script_own_rpm_row(
+        ace_enabled,
+        "pkg:rpm/redhat/curl@7.61.1-14.el9_2?arch=src",
+        raw_version="7.61.1-14.el9_2",
+        upstream_version="7.61.1",
+        full_range_status=StubOsvStatus.NOT_AFFECTED,
+        upper_bound_status=StubOsvStatus.AFFECTED,
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["range_source"] == "sibling"
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
+
+
+def test_sync_downstream_group_below_bound_rpm_beats_above_fix_notaffected(
+    monkeypatch, ace_enabled, upstream_purls_curl_linux
+):
+    """Share one affect key between an old RPM build below the fix boundary
+    and a new build at the fix (e.g. before and after a rebase): the group
+    must take the flipped AFFECTED verdict, not the above-fix NOTAFFECTED
+    (OSIDB-5953)."""
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"],
+        workflow_name="DEFAULT",
+        workflow_state="TRIAGE",
+        impact=Impact.IMPORTANT,
+        aegis_meta=_downstream_meta(
+            [
+                {
+                    "name": "curl",
+                    "build_type": "rpm",
+                    "source_component": "curl",
+                }
+            ],
+            ranges=[],
+        ),
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+    old_purl = "pkg:rpm/redhat/curl@7.61.1-14.el9_2?arch=src"
+    new_purl = "pkg:rpm/redhat/curl@8.22.0-1.el9?arch=src"
+    _patch_catalog(
+        monkeypatch,
+        [
+            _catalog_hit(
+                "rhel-9.8.z",
+                old_purl,
+                source_component="curl",
+            ),
+            _catalog_hit(
+                "rhel-9.8.z",
+                new_purl,
+                source_component="curl",
+            ),
+        ],
+    )
+    _script_own_rpm_row(
+        ace_enabled,
+        old_purl,
+        raw_version="7.61.1-14.el9_2",
+        upstream_version="7.61.1",
+        full_range_status=StubOsvStatus.NOT_AFFECTED,
+        upper_bound_status=StubOsvStatus.AFFECTED,
+    )
+    _script_own_rpm_row(
+        ace_enabled,
+        new_purl,
+        raw_version="8.22.0-1.el9",
+        upstream_version="8.22.0",
+        full_range_status=StubOsvStatus.NOT_AFFECTED,
+        upper_bound_status=StubOsvStatus.NOT_AFFECTED,
+    )
+
+    sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == "affected"
+    assert affect.assist_meta["osv_version_checked"] == "7.61.1"
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
 
 
 def test_sync_downstream_maven_keeps_pkg_info_ecosystem(monkeypatch, ace_enabled):

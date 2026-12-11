@@ -29,6 +29,7 @@ from apps.ace.osv_ranges import (
     OsvPackageInfo,
     match_component_to_upstream,
     osv_entry_to_package_info,
+    resolve_fix_bounds,
 )
 from collectors.component_mapping.models import (
     AmbiguousNpmPackage,
@@ -957,11 +958,33 @@ def _ace_tool_name() -> str:
         return f"osidb {osidb_version}"
 
 
+def _own_rpm_build_candidates(candidates: list) -> list:
+    """Candidates that are the queried component's own RPM build version.
+
+    ``VersionRangeEvaluator`` outcomes list every candidate considered (the
+    ``candidates`` field is part of the contract with lib-newtopia >= 1.2.1
+    and is accessed directly, so a library that stops providing it fails
+    loudly instead of silently disabling the policy), each with the
+    provenance the library assigned: ``"purl"`` is a versioned ``pkg:rpm``
+    PURL that names the component, ``"build_nvr"`` the ``build_name``
+    -stripped NVR of an RPM build of it, and ``"dependency"`` an embedded
+    copy inside a larger build. Direct RPM build matches are ranged by the
+    fix boundaries only (OSIDB-5953); embedded copies keep full-range
+    semantics, where any in-range copy wins and NOTAFFECTED needs every
+    copy conclusively out of range (OSIDB-5947).
+    """
+    return [
+        candidate
+        for candidate in candidates
+        if candidate.ecosystem == "rpm" and candidate.source in ("purl", "build_nvr")
+    ]
+
+
 def _osv_version_status(
     pkg_info: OsvPackageInfo | None,
     result,
     query_component: str | list[str] = "",
-) -> tuple[OsvStatus, str | None, str | None]:
+) -> tuple[OsvStatus, str | None, str | None, dict[str, Any]]:
     """
     Determine the OSV affectedness status for a single lib_newtopia result.
 
@@ -970,12 +993,18 @@ def _osv_version_status(
     upstream name, or a downstream catalog hit's source component and
     downstream package name).
 
-    Returns ``(status, range_str, version_checked)`` where:
+    Returns ``(status, range_str, version_checked, meta)`` where:
       - ``status`` is an :class:`OsvStatus` member
       - ``range_str`` is the range expression derived from upstream_purls, or ``None``
         when no range could be determined (NO_MATCH / NO_RANGE)
       - ``version_checked`` is the upstream version the status was decided on, or
         ``None`` when no version was available (NO_MATCH / NO_RANGE / NO_VERSION)
+        or when the comparison stayed inconclusive
+      - ``meta`` holds extra assist_meta keys: ``rpm_upper_bound`` with the
+        single fix boundary that decided, ``rpm_fix_bounds`` with the several
+        known boundaries when a region between them decided, or
+        ``rpm_upper_bound_skipped`` with the reason when no boundary
+        comparison could run
 
     Comparable versions are selected by lib_newtopia's ``VersionRangeEvaluator``:
     only versions that belong to the queried component are compared, so a
@@ -992,13 +1021,32 @@ def _osv_version_status(
     The range is parsed in ``pkg_info.ecosystem`` while each candidate
     version is normalized in its own packaging ecosystem (e.g. RPM
     epoch/release stripping), independently of the range ecosystem.
+
+    Direct RPM build matches — the matched component's own RPM build version
+    on the row — are ranged by the fix boundaries only (OSIDB-5953): RHEL
+    backports can add vulnerable code without changing the base version, so
+    the upstream introduced bound never proves an RPM build unaffected.
+      - Below every known first-fixed version: AFFECTED — no fix can be in
+        the build's upstream lineage.
+      - At or above every known first-fixed version, when every range group
+        carries a fix: NOT_AFFECTED — every fix is in its lineage. An
+        open-ended or ``last_affected`` group leaves one branch without a
+        fix boundary, so nothing at or above the known fixes is conclusive.
+      - Between fix boundaries of disjoint release branches: UNKNOWN — which
+        one applies is not established, so the evidence decides neither way
+        and callers treat it as inconclusive manual triage.
+      - No fixed version anywhere (introduced-only or ``last_affected``
+        evidence): the introduced bound may still confirm AFFECTED (an
+        in-range build contains the vulnerable code unless a fix removed
+        it), but a full-range NOT_AFFECTED — typically from the untrusted
+        lower bound — proves nothing and becomes UNKNOWN.
     """
     if pkg_info is None:
-        return OsvStatus.NO_MATCH, None, None
+        return OsvStatus.NO_MATCH, None, None, {}
 
     range_str = pkg_info.affected_range()
     if range_str is None:
-        return OsvStatus.NO_RANGE, None, None
+        return OsvStatus.NO_RANGE, None, None, {}
 
     if isinstance(query_component, str):
         components = [query_component] if query_component else []
@@ -1026,9 +1074,64 @@ def _osv_version_status(
         ecosystems=pkg_info.ecosystem,
     )
     outcome = evaluator.evaluate(result)
+
+    meta: dict[str, Any] = {}
+    if _own_rpm_build_candidates(outcome.candidates):
+        bounds = resolve_fix_bounds(pkg_info)
+        if not bounds.versions:
+            # The evidence names no first-fixed version, so no boundary the
+            # policy trusts could rule the build out — in particular not the
+            # lower bound a full-range NOT_AFFECTED used. An in-range
+            # AFFECTED verdict stands: the introduced bound can confirm
+            # affectedness, it just can never prove an RPM unaffected
+            # (OSIDB-5953).
+            meta["rpm_upper_bound_skipped"] = "no_fix_boundary"
+            if outcome.status is OsvStatus.NOT_AFFECTED:
+                return OsvStatus.UNKNOWN, range_str, None, meta
+        else:
+            # Trust only fix boundaries for the component's own RPM build:
+            # a build below every known fix cannot contain one, so the
+            # vulnerable code was never removed from its lineage.
+            below_every_fix = VersionRangeEvaluator(
+                ", ".join(f"< {version}" for version in bounds.versions),
+                component=components,
+                ecosystems=pkg_info.ecosystem,
+            )
+            below_outcome = below_every_fix.evaluate(result)
+            if below_outcome.status is OsvStatus.AFFECTED:
+                outcome = below_outcome
+                if len(bounds.versions) == 1:
+                    meta["rpm_upper_bound"] = bounds.versions[0]
+                else:
+                    meta["rpm_fix_bounds"] = list(bounds.versions)
+            elif not bounds.all_bounded:
+                # An open-ended or last_affected group leaves a branch
+                # without a fix boundary: a build at or above the known
+                # fixes cannot be ruled out through it.
+                meta["rpm_upper_bound_skipped"] = "ambiguous_fix_boundary"
+                return OsvStatus.UNKNOWN, range_str, None, meta
+            else:
+                # No copy is below every fix; a build is conclusively fixed
+                # only when no copy is below any fix at all.
+                outcome = VersionRangeEvaluator(
+                    " || ".join(f"< {version}" for version in bounds.versions),
+                    component=components,
+                    ecosystems=pkg_info.ecosystem,
+                ).evaluate(result)
+                if outcome.status is OsvStatus.NOT_AFFECTED:
+                    if len(bounds.versions) == 1:
+                        meta["rpm_upper_bound"] = bounds.versions[0]
+                    else:
+                        meta["rpm_fix_bounds"] = list(bounds.versions)
+                else:
+                    # In the gap between fix boundaries of disjoint release
+                    # branches: which one applies is not established.
+                    meta["rpm_upper_bound_skipped"] = "ambiguous_fix_boundary"
+                    return OsvStatus.UNKNOWN, range_str, None, meta
+
     if outcome.status is OsvStatus.NO_VERSION:
-        return OsvStatus.NO_VERSION, range_str, None
-    return outcome.status, range_str, outcome.version
+        return OsvStatus.NO_VERSION, range_str, None, meta
+    return outcome.status, range_str, outcome.version, meta
 
 
 def _sync_affects_from_results(
@@ -1050,7 +1153,13 @@ def _sync_affects_from_results(
 
     When ``upstream_purls`` is provided (from ``UpstreamData``), each result's purl
     version is checked against the OSV version range for the matched component.
-    Results whose version falls outside the range are created as NOTAFFECTED affects.
+    Results whose version falls outside the range are created as NOTAFFECTED affects,
+    except direct RPM build matches, which only the first-fixed boundaries may
+    rule out (OSIDB-5953): a version below every known fix — even below the
+    upstream introduced bound — resolves as affected, a version at or above
+    every fix is NOTAFFECTED, and anything the boundaries cannot decide
+    (disjoint release-branch gaps, or no fix boundary at all below an
+    out-of-range verdict) is left NEW for manual triage.
 
     When ``apply_labels`` is False, no labels are applied to the flaw.
     """
@@ -1100,7 +1209,7 @@ def _sync_affects_from_results(
                 skipped_existing += 1
                 continue
 
-            osv_status, range_str, version_checked = _osv_version_status(
+            osv_status, range_str, version_checked, range_meta = _osv_version_status(
                 pkg_info,
                 result,
                 query_component=component_names,
@@ -1119,6 +1228,7 @@ def _sync_affects_from_results(
                     "osv_range_used": range_str,
                     "osv_version_checked": version_checked,
                     "osv_status": osv_status.value,
+                    **range_meta,
                 },
             )
 
@@ -1207,7 +1317,7 @@ def _sync_hummingbird_affects_from_results(
                 stats["skipped_existing"] += 1
                 continue
 
-            osv_status, range_str, version_checked = _osv_version_status(
+            osv_status, range_str, version_checked, range_meta = _osv_version_status(
                 pkg_info,
                 result,
                 query_component=component_names,
@@ -1225,6 +1335,7 @@ def _sync_hummingbird_affects_from_results(
                     "osv_range_used": range_str,
                     "osv_version_checked": version_checked,
                     "osv_status": osv_status.value,
+                    **range_meta,
                 },
             )
             if osv_status is OsvStatus.NOT_AFFECTED:
@@ -1419,7 +1530,7 @@ def _catalog_status_from_package(
     range_source: str,
 ) -> tuple[OsvStatus, dict[str, Any]]:
     """Run ``_osv_version_status`` and build assist_meta for a catalog hit."""
-    osv_status, range_str, version_checked = _osv_version_status(
+    osv_status, range_str, version_checked, range_meta = _osv_version_status(
         pkg_info,
         hit,
         query_component=_catalog_hit_components(hit, source_component),
@@ -1429,6 +1540,7 @@ def _catalog_status_from_package(
         "osv_version_checked": version_checked,
         "osv_status": osv_status.value,
         "range_source": range_source,
+        **range_meta,
     }
 
 
@@ -1502,14 +1614,15 @@ def _catalog_hit_range_outcome(
         if not versions_used:
             osv_status = OsvStatus.NO_RANGE
         else:
+            candidates = result_version_candidates(
+                hit, component=_catalog_hit_components(hit, needle)
+            )
             # Only versions that belong to the queried component are
             # membership candidates: a parent build PURL's version must
             # never be matched against the sibling versions list
             # (OSIDB-5947).
             versions_checked = []
-            for candidate in result_version_candidates(
-                hit, component=_catalog_hit_components(hit, needle)
-            ):
+            for candidate in candidates:
                 if not candidate.version:
                     continue
                 # Downstream build versions use the rpm override only for
@@ -1536,6 +1649,14 @@ def _catalog_hit_range_outcome(
             elif matched_version is not None:
                 osv_status = OsvStatus.AFFECTED
                 version_checked = matched_version
+            elif _own_rpm_build_candidates(candidates):
+                # A list of explicitly affected versions names no first
+                # fixed version, so absence from it cannot rule a direct
+                # RPM build out — only a listed version is conclusive
+                # (OSIDB-5953).
+                osv_status = OsvStatus.UNKNOWN
+                version_checked = None
+                assist_meta["rpm_upper_bound_skipped"] = "no_fix_boundary"
             else:
                 osv_status = OsvStatus.NOT_AFFECTED
                 version_checked = versions_checked[0]

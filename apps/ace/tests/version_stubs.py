@@ -9,7 +9,12 @@ by ``apps.ace.tasks``:
 * :class:`ScriptedVersionRangeEvaluator` records what ACE hands to
   ``VersionRangeEvaluator`` — the range expression, the component names,
   the ecosystem and every evaluated result row — and answers with the
-  verdict a test scripted for the row's purl.
+  verdict a test scripted for the row's purl. Verdicts can be scripted per
+  range expression so tests can give different answers to the full range
+  and to the upper-bound-only expression ACE builds for direct RPM build
+  matches (OSIDB-5953); the outcome also carries the candidates scripted
+  via ``set_candidates``, whose ``source`` provenance decides whether the
+  RPM upper-bound policy applies to a row.
 * :func:`scripted_result_version_candidates` and
   :func:`scripted_extract_upstream_version` feed the sibling ``versions``
   list membership path with explicit values.
@@ -35,6 +40,21 @@ from types import SimpleNamespace
 from typing import Any, NoReturn
 
 import pytest
+
+
+def _candidate_from_spec(spec: tuple) -> SimpleNamespace:
+    """Build one candidate from a ``(version, ecosystem[, source])`` spec.
+
+    ``source`` is the candidate's provenance as lib-newtopia's
+    ``VersionCandidate`` reports it: ``"purl"`` (a versioned package PURL
+    that names the queried component), ``"build_nvr"`` (the build itself is
+    the component) or ``"dependency"`` (an embedded copy). A two-element
+    spec has unknown provenance, which never triggers the RPM upper-bound
+    policy (OSIDB-5953): tests that exercise it must write the source.
+    """
+    version, ecosystem = spec[0], spec[1]
+    source = spec[2] if len(spec) > 2 else ""
+    return SimpleNamespace(version=version, ecosystem=ecosystem, source=source, name="")
 
 
 def _fail_test(message: str) -> NoReturn:
@@ -97,18 +117,36 @@ class ScriptedVersionRangeEvaluator:
         script.evaluators.append(self)
 
     def evaluate(self, result: Any) -> SimpleNamespace:
-        """Answer with the scripted verdict for this result row's purl."""
+        """Answer with the scripted verdict for this result row's purl.
+
+        A verdict scripted without ``range_expr`` answers every expression,
+        including the upper-bound-only expression (``"< {fix}"``) ACE builds
+        for direct RPM build matches (OSIDB-5953); a verdict scripted with
+        one answers only that exact expression.
+
+        The outcome also carries the candidates scripted via
+        :meth:`VersionRangeScript.set_candidates`, or an empty list when
+        none are scripted — the RPM upper-bound policy is only exercised by
+        tests that script candidate provenance explicitly.
+        """
         self.evaluated.append(result)
         purl = (getattr(result, "purls", None) or [None])[0]
         try:
-            status, version = script.verdicts[purl]
+            status, version = script.verdicts[(purl, self.range_expr)]
         except KeyError:
-            _fail_test(
-                f"no scripted version-range verdict for result purl {purl!r}: "
-                "script one with ace_enabled.set_verdict(...) or patch "
-                "apps.ace.tasks._osv_version_status"
-            )
-        return SimpleNamespace(status=status, version=version)
+            try:
+                status, version = script.verdicts[(purl, None)]
+            except KeyError:
+                _fail_test(
+                    f"no scripted version-range verdict for result purl {purl!r} "
+                    f"against range {self.range_expr!r}: script one with "
+                    "ace_enabled.set_verdict(...) or patch "
+                    "apps.ace.tasks._osv_version_status"
+                )
+        candidates = [
+            _candidate_from_spec(spec) for spec in script.candidates.get(purl, [])
+        ]
+        return SimpleNamespace(status=status, version=version, candidates=candidates)
 
 
 def scripted_result_version_candidates(
@@ -129,10 +167,7 @@ def scripted_result_version_candidates(
             f"no scripted version candidates for result purl {purl!r}: "
             "script them with ace_enabled.set_candidates(...)"
         )
-    return [
-        SimpleNamespace(version=version, ecosystem=ecosystem, source="stub", name="")
-        for version, ecosystem in specs
-    ]
+    return [_candidate_from_spec(spec) for spec in specs]
 
 
 def scripted_extract_upstream_version(
@@ -160,19 +195,42 @@ class VersionRangeScript:
 
     def __init__(self) -> None:
         self.evaluators: list[ScriptedVersionRangeEvaluator] = []
-        self.verdicts: dict[str, tuple[StubOsvStatus, str | None]] = {}
+        self.verdicts: dict[
+            tuple[str | None, str | None], tuple[StubOsvStatus, str | None]
+        ] = {}
         self.candidate_calls: list[tuple[str | None, str | list[str]]] = []
-        self.candidates: dict[str, list[tuple[str, str]]] = {}
+        self.candidates: dict[str, list[tuple]] = {}
         self.extractions: dict[tuple[str, str], str] = {}
 
     def set_verdict(
-        self, purl: str, status: StubOsvStatus, version: str | None = None
+        self,
+        purl: str,
+        status: StubOsvStatus,
+        version: str | None = None,
+        *,
+        range_expr: str | None = None,
     ) -> None:
-        """Script the range-evaluation verdict of the result row with ``purl``."""
-        self.verdicts[purl] = (status, version)
+        """Script the range-evaluation verdict of the result row with ``purl``.
 
-    def set_candidates(self, purl: str, candidates: list[tuple[str, str]]) -> None:
-        """Script the ``(version, ecosystem)`` candidates of the row with ``purl``."""
+        Without ``range_expr`` the verdict answers every evaluation of the
+        row. With ``range_expr`` it answers only that exact expression —
+        used to script different answers for the full range and for the
+        upper-bound-only expression ACE builds for direct RPM build matches
+        (OSIDB-5953), e.g. ``range_expr="< 8.22.0"``.
+        """
+        self.verdicts[(purl, range_expr)] = (status, version)
+
+    def set_candidates(
+        self, purl: str, candidates: list[tuple[str, str] | tuple[str, str, str]]
+    ) -> None:
+        """Script the ``(version, ecosystem[, source])`` candidates of the row.
+
+        ``source`` is the candidate's provenance — one of ``"purl"``,
+        ``"dependency"`` or ``"build_nvr"`` — and decides whether the row is
+        the queried component's own build (RPM upper-bound policy) or an
+        embedded copy (full-range semantics). A two-element spec carries
+        unknown provenance, which never triggers the policy.
+        """
         self.candidates[purl] = list(candidates)
 
     def set_extraction(self, version: str, ecosystem: str, upstream: str) -> None:
