@@ -6,7 +6,7 @@ ACE is a self-contained Django app within [OSIDB](https://github.com/RedHatProdu
 
 * **Accurate affects, automatically** — leverage `lib_newtopia`'s product-definition awareness to populate affects without manual analyst work.
 * **Self-contained** — all ACE logic (Celery tasks, Django signals, configuration) lives in this app; nothing ACE-specific leaks into the `osidb` core.
-* **Optional dependency** — `lib_newtopia` is an internal package not available on PyPI. If it is not installed the Celery task is a no-op and logs a warning; OSIDB continues to operate normally without it. Version comparison (OSV ranging) uses the version range engine shipped in `lib_newtopia` 1.2.0+, so the image must install `lib-newtopia>=1.2.0` for ranging to work. Comparable versions are selected with the library's `VersionRangeEvaluator`: only versions that belong to the queried component are compared, so a parent build PURL (an RPM src package, a container image, a product ZIP) that merely bundles the component is never ranged by the parent build's version.
+* **Optional dependency** — `lib_newtopia` is an internal package not available on PyPI. If it is not installed the Celery task is a no-op and logs a warning; OSIDB continues to operate normally without it. Version comparison (OSV ranging) uses the version range engine shipped in `lib_newtopia` 1.2.1+, so the image must install `lib-newtopia>=1.2.1` for ranging to work. Comparable versions are selected with the library's `VersionRangeEvaluator`: only versions that belong to the queried component are compared, so a parent build PURL (an RPM src package, a container image, a product ZIP) that merely bundles the component is never ranged by the parent build's version.
 * **Configurable scope** — the set of PS modules targeted by auto-creation is controlled at runtime via environment variables (see [Configuration](#configuration)).
 * **Idempotent** — running the task more than once for the same flaw and component never creates duplicate affects; existing `(ps_update_stream, ps_component)` pairs are silently skipped.
 * **Opt-in** — disabled by default; operators enable it by setting `OSIDB_AFFECTS_AUTO_CREATE=true`.
@@ -24,6 +24,15 @@ The task:
 3. Pre-filters each component and applies the relevant label.
 4. Calls `NewtopiaQuerier().search([component], strict=True).filter(products=ps_modules).all()` for components whose pre-filter action is search, including low-confidence components labeled `potential-rejection`.
 5. Creates an `Affect` for each result that does not already have a matching affect on the flaw. Existing `(ps_update_stream, ps_component)` pairs are left unchanged, so a later run can still add streams that did not exist before.
+
+## Version ranging
+
+When an upstream range is available (OSV or CVE.org `UpstreamData`, or the sibling `ranges`/`versions` supplied with the Aegis `_downstream` catalog), each result is ranged by the queried component's own versions:
+
+* **Dependency matches** — a build that embeds the component — are judged by the embedded copies' own versions with the full upstream range: any in-range copy wins, and the affect is `NOTAFFECTED` only when every copy is conclusively out of range (OSIDB-5947).
+* **Direct RPM build matches** — a build whose comparable version is the queried component's own RPM build version — are ranged by the **fix boundaries only** (OSIDB-5953): RHEL backports can add vulnerable code without changing the base version, so an upstream introduced bound never proves an RPM unaffected. A build **below every known first-fixed version** resolves as affected through the normal auto-resolution rules; a build **at or above every known first-fixed version** is `NOTAFFECTED` — which requires every range group to carry a fix, because an open-ended or `last_affected` group leaves a branch that cannot be ruled out. Anything between fix boundaries of disjoint release branches is inconclusive (`NEW`, manual triage), and evidence without any fixed version can still confirm in-range affectedness but never rules a build out. `assist_meta` records the boundary that decided — `rpm_upper_bound` for a single fix, `rpm_fix_bounds` when several were used — or `rpm_upper_bound_skipped` with the reason when none could.
+
+The same policy applies to the regular component search, the Aegis `_downstream` catalog, and the Hummingbird task (whose non-negative fallback stays `AFFECTED/DELEGATED` so trackers are still filed).
 
 ## Architecture
 

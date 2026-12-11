@@ -51,6 +51,7 @@ if HAS_LIB_NEWTOPIA:
         parse_version_range_or,
     )
     from lib_newtopia.version_range import (
+        VersionCandidate,
         VersionRangeEvaluator,
         VersionRangeOutcome,
         result_version_candidates,
@@ -60,7 +61,7 @@ pytestmark = [
     pytest.mark.unit,
     pytest.mark.real_newtopia,
     pytest.mark.skipif(
-        not HAS_LIB_NEWTOPIA, reason="lib_newtopia (>= 1.2.0) not installed"
+        not HAS_LIB_NEWTOPIA, reason="lib_newtopia (>= 1.2.1) not installed"
     ),
 ]
 
@@ -139,14 +140,15 @@ def test_engine_version_in_and_out_of_range():
     """The engine decides affectedness from the row's own version."""
     pkg_info = _widget_range()
 
-    status, range_str, version = _osv_version_status(
+    status, range_str, version, meta = _osv_version_status(
         pkg_info, _row("pkg:npm/widget@1.0.0"), query_component=["widget"]
     )
     assert status is OsvStatus.AFFECTED
     assert range_str == "< 2.0.0"
     assert version == "1.0.0"
+    assert meta == {}
 
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         pkg_info, _row("pkg:npm/widget@2.0.0"), query_component=["widget"]
     )
     assert status is OsvStatus.NOT_AFFECTED
@@ -165,7 +167,7 @@ def test_engine_renamed_own_build_ranged_by_component_names():
         versions=[],
     )
 
-    status, range_str, version = _osv_version_status(
+    status, range_str, version, meta = _osv_version_status(
         pkg_info,
         _row("pkg:rpm/redhat/perl-DBI@1.643-7.el9?arch=src"),
         query_component=["perl-DBI", "DBI"],
@@ -183,7 +185,7 @@ def test_engine_parent_build_ranged_by_bundled_component_version():
         "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
         sources=[SimpleNamespace(dependencies=[_dep("1.0.0")])],
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _widget_range(), row, query_component=["widget"]
     )
     assert status is OsvStatus.AFFECTED
@@ -198,7 +200,7 @@ def test_engine_parent_build_without_component_version_is_no_version():
         build_nvr="parent-9.0.0-1",
         build_name="parent",
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _widget_range(), row, query_component=["widget"]
     )
     assert status is OsvStatus.NO_VERSION
@@ -211,7 +213,7 @@ def test_engine_multiple_embedded_copies_any_in_range_wins():
         "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
         sources=[SimpleNamespace(dependencies=[_dep("2.5.0"), _dep("1.0.0")])],
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _widget_range(), row, query_component=["widget"]
     )
     assert status is OsvStatus.AFFECTED
@@ -232,7 +234,7 @@ def test_engine_container_purl_uses_embedded_dep_version():
             )
         ],
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _openssl_range(), row, query_component=["openssl"]
     )
     assert status is OsvStatus.NOT_AFFECTED
@@ -241,7 +243,7 @@ def test_engine_container_purl_uses_embedded_dep_version():
 
 def test_engine_rpm_epoch_and_release_stripped():
     """RPM epochs and releases normalize before the range check."""
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _openssl_range(),
         _row("pkg:rpm/redhat/openssl@1:3.0.7-1?arch=src"),
         query_component=["openssl"],
@@ -264,7 +266,7 @@ def test_engine_maven_range_parsed_in_pkg_info_ecosystem():
         ],
         versions=[],
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         pkg_info,
         _row("pkg:maven/com.fasterxml.jackson.core/jackson-core@1.2.3-4.el9"),
         query_component=["jackson-core"],
@@ -281,7 +283,7 @@ def test_engine_build_nvr_fallback_when_build_is_component():
         build_nvr="openssl-3.5.1-7.el9_7",
         build_name="openssl",
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _openssl_range(), row, query_component=["openssl"]
     )
     assert status is OsvStatus.NOT_AFFECTED
@@ -295,7 +297,7 @@ def test_engine_unrelated_build_nvr_is_no_version():
         build_nvr="python-cryptography-container-42.0.8-1.hum1",
         build_name="python-cryptography-container",
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _openssl_range(), row, query_component=["openssl"]
     )
     assert status is OsvStatus.NO_VERSION
@@ -309,7 +311,7 @@ def test_engine_unversioned_dependency_is_unknown():
         "pkg:rpm/redhat/parent@9.0.0-1?arch=src",
         sources=[SimpleNamespace(dependencies=[_dep(None)])],
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         _widget_range(), row, query_component=["widget"]
     )
     assert status is OsvStatus.UNKNOWN
@@ -328,13 +330,199 @@ def test_engine_go_v_prefix_against_semver_range():
         ],
         versions=[],
     )
-    status, _, version = _osv_version_status(
+    status, _, version, _ = _osv_version_status(
         pkg_info,
         _row("pkg:golang/github.com/go-chi/chi/v5@v5.2.0"),
         query_component=["github.com/go-chi/chi/v5", "chi"],
     )
     assert status is OsvStatus.AFFECTED
     assert version == "5.2.0"
+
+
+# ── RPM upper-bound policy (OSIDB-5953) ───────────────────────────────────────
+
+
+def _curl_range(events):
+    """OSV package info for curl with the given ECOSYSTEM events."""
+    return _pkg_info(
+        purl="pkg:generic/curl",
+        name="curl",
+        ecosystem="Linux",
+        ranges=[{"type": "ECOSYSTEM", "events": events}],
+        versions=[],
+    )
+
+
+def test_engine_rpm_below_introduction_is_affected():
+    """OSIDB-5953: an RPM build whose base version is below the upstream
+    introduced bound is not proof the vulnerable code is absent
+    (backports, CVE-2026-86409) — the fix boundary alone rules builds out."""
+    pkg_info = _curl_range([{"introduced": "7.75.0"}, {"fixed": "8.22.0"}])
+    status, range_str, version, meta = _osv_version_status(
+        pkg_info,
+        _row("pkg:rpm/redhat/curl@7.61.1-14.el8?arch=src"),
+        query_component=["curl"],
+    )
+    assert status is OsvStatus.AFFECTED
+    assert range_str == ">= 7.75.0, < 8.22.0"
+    assert version == "7.61.1"
+    assert meta["rpm_upper_bound"] == "8.22.0"
+
+
+def test_engine_rpm_at_or_above_fix_is_not_affected():
+    """At or above the first fixed version the vulnerable code is gone:
+    NOTAFFECTED keeps the upper-bound justification (OSIDB-5953)."""
+    pkg_info = _curl_range([{"introduced": "7.75.0"}, {"fixed": "8.22.0"}])
+    status, _, version, meta = _osv_version_status(
+        pkg_info,
+        _row("pkg:rpm/redhat/curl@8.22.0-1.el9?arch=src"),
+        query_component=["curl"],
+    )
+    assert status is OsvStatus.NOT_AFFECTED
+    assert version == "8.22.0"
+    assert meta["rpm_upper_bound"] == "8.22.0"
+
+
+def test_engine_rpm_renamed_build_below_introduction_is_affected():
+    """A renamed downstream RPM is identified by the component names and
+    gets the same upper-bound-only comparison (OSIDB-5953)."""
+    pkg_info = _pkg_info(
+        purl="pkg:cpan/DBI",
+        name="DBI",
+        ecosystem="cpan",
+        ranges=[
+            {
+                "type": "ECOSYSTEM",
+                "events": [{"introduced": "1.6450"}, {"fixed": "1.6500"}],
+            }
+        ],
+        versions=[],
+    )
+    status, _, version, meta = _osv_version_status(
+        pkg_info,
+        _row("pkg:rpm/redhat/perl-DBI@1.643-7.el9?arch=src"),
+        query_component=["perl-DBI", "DBI"],
+    )
+    assert status is OsvStatus.AFFECTED
+    assert version == "1.643"
+    assert meta["rpm_upper_bound"] == "1.6500"
+
+
+def test_engine_rpm_introduced_only_below_introduction_is_unknown():
+    """An open-ended range identifies no first-fixed version, so an
+    out-of-range own RPM build (cleared by the untrusted lower bound)
+    stays inconclusive (OSIDB-5953)."""
+    pkg_info = _curl_range([{"introduced": "7.75.0"}])
+    status, _, version, meta = _osv_version_status(
+        pkg_info,
+        _row("pkg:rpm/redhat/curl@7.61.1-1.el8?arch=src"),
+        query_component=["curl"],
+    )
+    assert status is OsvStatus.UNKNOWN
+    assert version is None
+    assert meta["rpm_upper_bound_skipped"] == "no_fix_boundary"
+
+
+def test_engine_rpm_introduced_only_in_range_stays_affected():
+    """With no fixed version anywhere, the introduced bound may still
+    confirm affectedness — an in-range own RPM build is AFFECTED; only the
+    ruling-out direction needs a boundary (OSIDB-5953)."""
+    pkg_info = _curl_range([{"introduced": "7.75.0"}])
+    status, _, version, meta = _osv_version_status(
+        pkg_info,
+        _row("pkg:rpm/redhat/curl@9.5.0-1.el8?arch=src"),
+        query_component=["curl"],
+    )
+    assert status is OsvStatus.AFFECTED
+    assert version == "9.5.0"
+    assert meta["rpm_upper_bound_skipped"] == "no_fix_boundary"
+
+
+@pytest.mark.parametrize(
+    ("row_version", "expected_status", "expected_meta"),
+    [
+        # Below every known fix: no fix can be in the build's lineage.
+        ("7.61.1", "affected", {"rpm_fix_bounds": ["7.88.0", "8.22.0"]}),
+        # Between the fix boundaries of disjoint release branches: which
+        # bound applies is not established.
+        (
+            "8.0.1",
+            "unknown",
+            {"rpm_upper_bound_skipped": "ambiguous_fix_boundary"},
+        ),
+        # At or above every known fix: conclusively fixed.
+        (
+            "8.23.0",
+            "not_affected",
+            {"rpm_fix_bounds": ["7.88.0", "8.22.0"]},
+        ),
+    ],
+)
+def test_engine_rpm_disjoint_fixes_regions(row_version, expected_status, expected_meta):
+    """Disjoint release-branch fixes decide per region (OSIDB-5953): below
+    every fix the build is affected, at or above every fix it is
+    NOT_AFFECTED, and the gap between fixes stays inconclusive — even where
+    the full range would have said not_affected."""
+    pkg_info = _curl_range(
+        [
+            {"introduced": "7.75.0"},
+            {"fixed": "7.88.0"},
+            {"introduced": "8.1.0"},
+            {"fixed": "8.22.0"},
+        ]
+    )
+    status, _, version, meta = _osv_version_status(
+        pkg_info,
+        _row(f"pkg:rpm/redhat/curl@{row_version}-1.el8?arch=src"),
+        query_component=["curl"],
+    )
+    expected = OsvStatus(expected_status)
+    assert status is expected
+    assert meta == expected_meta
+    if expected is OsvStatus.UNKNOWN:
+        assert version is None
+    else:
+        # A decided comparison records the upstream version it checked.
+        assert version == row_version
+
+
+def test_engine_rpm_last_affected_only_is_unknown():
+    """``last_affected`` names the last known-affected version, not the
+    first fixed one: the version after it is not necessarily fixed, so
+    direct RPM builds stay inconclusive (OSIDB-5953)."""
+    pkg_info = _curl_range([{"introduced": "7.0.0"}, {"last_affected": "7.61.1"}])
+    status, _, version, meta = _osv_version_status(
+        pkg_info,
+        _row("pkg:rpm/redhat/curl@7.70.0-1.el8?arch=src"),
+        query_component=["curl"],
+    )
+    assert status is OsvStatus.UNKNOWN
+    assert version is None
+    assert meta["rpm_upper_bound_skipped"] == "no_fix_boundary"
+
+
+def test_engine_dependency_copy_below_introduction_keeps_full_range():
+    """A dependency match is judged by the embedded copy's own version:
+    full-range semantics apply and the RPM policy never does (OSIDB-5953)."""
+    pkg_info = _curl_range([{"introduced": "7.75.0"}, {"fixed": "8.22.0"}])
+    row = _row(
+        "pkg:oci/parent-container?repository_url=registry.redhat.io/parent",
+        sources=[
+            SimpleNamespace(
+                dependencies=[
+                    SimpleNamespace(
+                        version="7.61.1-14.el8.x86_64", name="curl", ecosystem="rpm"
+                    )
+                ]
+            )
+        ],
+    )
+    status, _, version, meta = _osv_version_status(
+        pkg_info, row, query_component=["curl"]
+    )
+    assert status is OsvStatus.NOT_AFFECTED
+    assert version == "7.61.1"
+    assert meta == {}
 
 
 @pytest.mark.parametrize(
@@ -416,15 +604,21 @@ def test_engine_catalog_versions_list_normalizes_v_prefix():
 
 
 def test_engine_catalog_versions_list_keeps_upstream_prerelease():
-    """Sibling versions keep dashed prereleases; only build versions strip."""
+    """Sibling versions keep dashed prereleases; only build versions strip.
+
+    The hit is the component's own RPM build and its version is absent from
+    the list: a versions list identifies no first-fixed version, so the
+    membership miss cannot rule the build out — it stays inconclusive
+    (OSIDB-5953)."""
     hit = _hit(
         "pkg:rpm/redhat/leftpad@1.0.0-1.el9?arch=src", source_component="leftpad"
     )
     status, _, _, meta = _catalog_hit_range_outcome(
         hit, {"leftpad": {"versions": ["1.0.0-beta1"]}}
     )
-    assert status is OsvStatus.NOT_AFFECTED
-    assert meta["osv_version_checked"] == "1.0.0"
+    assert status is OsvStatus.UNKNOWN
+    assert meta["osv_version_checked"] is None
+    assert meta["rpm_upper_bound_skipped"] == "no_fix_boundary"
 
 
 # ── Range expression semantics on the expressions ACE emits ─────────────────
@@ -498,9 +692,14 @@ def test_engine_stub_callables_match_library_surface():
     assert _param_shape(scripted_extract_upstream_version) == _param_shape(
         extract_upstream_version
     )
-    # ACE reads .status and .version off the evaluation outcome.
-    assert {"status", "version"} <= {
+    # ACE reads .status, .version and .candidates (the RPM-own-build
+    # detection, OSIDB-5953) off the evaluation outcome, and .ecosystem /
+    # .source off each candidate.
+    assert {"status", "version", "candidates"} <= {
         field.name for field in dataclasses.fields(VersionRangeOutcome)
+    }
+    assert {"version", "ecosystem", "source"} <= {
+        field.name for field in dataclasses.fields(VersionCandidate)
     }
 
 
@@ -529,6 +728,36 @@ def test_engine_task_marks_notaffected_outside_range(
     affect = flaw.affects.get()
     assert affect.affectedness == Affect.AffectAffectedness.NOTAFFECTED
     assert affect.assist_meta["osv_version_checked"] == "3.5.1"
+
+
+@pytest.mark.django_db
+def test_engine_task_rpm_below_introduction_is_affected(
+    monkeypatch, real_engine, mock_querier, result, upstream_purls_curl_linux
+):
+    """OSIDB-5953 end to end: the curl build at 7.61.1 that full-range
+    comparison used to mark NOTAFFECTED (CVE-2026-86409) must become
+    affected through its own build's version and the fix boundary."""
+    PsUpdateStreamFactory(name="rhel-9.8.z")
+    flaw = FlawFactory(
+        components=["curl"], workflow_name="DEFAULT", workflow_state="TRIAGE"
+    )
+    UpstreamDataFactory(flaw=flaw, upstream_purls=upstream_purls_curl_linux)
+    results = [
+        result("rhel-9.8.z", "pkg:rpm/redhat/curl@7.61.1-14.el9?arch=src"),
+    ]
+    monkeypatch.setattr(
+        "apps.ace.tasks.NewtopiaQuerier", mock_querier({"curl": results})
+    )
+
+    stats = sync_flaw_affects_from_newcli(str(flaw.uuid))
+
+    assert stats["marked_notaffected"] == 0
+    affect = flaw.affects.get()
+    assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+    assert affect.assist_meta["osv_status"] == "affected"
+    assert affect.assist_meta["osv_version_checked"] == "7.61.1"
+    assert affect.assist_meta["osv_range_used"] == ">= 7.75.0, < 8.22.0"
+    assert affect.assist_meta["rpm_upper_bound"] == "8.22.0"
 
 
 @pytest.mark.django_db

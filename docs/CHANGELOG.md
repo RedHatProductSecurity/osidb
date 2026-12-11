@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - sync BU label owners to the related OSIM task Contributors (OSIDB-5711)
 
 ### Fixed
+- ACE no longer marks a direct RPM build NOTAFFECTED from upstream version
+  evidence below the introduced bound: such builds are judged by the
+  first-fixed boundaries only. A build below every known fix resolves as
+  affected (backported code notwithstanding), a build at or above every
+  known fix is NOTAFFECTED when every range group carries a fix, versions
+  between disjoint release-branch fixes are left NEW for manual triage, and
+  evidence without any fixed version can confirm in-range affectedness but
+  never rules a build out. Dependency matches keep full-range semantics.
+  Raising the optional image dependency to lib-newtopia >= 1.2.1
+  (OSIDB-5953)
 - ACE ranges affects only by versions of the queried component, so a build that
   merely bundles it (an RPM src package, a container image, a product ZIP) is no
   longer marked NOTAFFECTED by the build's own out-of-range version, and when a

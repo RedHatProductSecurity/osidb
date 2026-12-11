@@ -6,6 +6,7 @@ from apps.ace.osv_ranges import (
     OsvPackageInfo,
     match_component_to_upstream,
     osv_entry_to_package_info,
+    resolve_fix_bounds,
 )
 
 pytestmark = pytest.mark.unit
@@ -129,6 +130,194 @@ def test_affected_range_no_events():
         name="x", ecosystem="rpm", purl="", introduced="", fixed="", last_affected=""
     )
     assert info.affected_range() is None
+
+
+# ── resolve_fix_bounds (RPM upper-bound policy, OSIDB-5953) ──────────────────
+
+
+def _pkg_info_from_events(events: list[dict], ranges=None) -> OsvPackageInfo:
+    return osv_entry_to_package_info(
+        {
+            "purl": "pkg:generic/curl",
+            "name": "curl",
+            "ecosystem": "Linux",
+            "ranges": ranges
+            if ranges is not None
+            else [{"type": "ECOSYSTEM", "events": events}],
+            "versions": [],
+        }
+    )
+
+
+def test_fix_bounds_single_introduced_fixed_group():
+    """One introduced→fixed pair gives one trustworthy fix boundary."""
+    bounds = resolve_fix_bounds(
+        _pkg_info_from_events([{"introduced": "7.75.0"}, {"fixed": "8.22.0"}])
+    )
+    assert bounds.versions == ("8.22.0",)
+    assert bounds.all_bounded
+
+
+def test_fix_bounds_introduced_zero():
+    """A zero introduction still leaves the fix boundary applicable."""
+    bounds = resolve_fix_bounds(
+        _pkg_info_from_events([{"introduced": "0"}, {"fixed": "3.0.9"}])
+    )
+    assert bounds.versions == ("3.0.9",)
+    assert bounds.all_bounded
+
+
+def test_fix_bounds_dedupe_of_repeated_interval():
+    """SEMVER and ECOSYSTEM restating the same interval are one boundary."""
+    info = _pkg_info_from_events(
+        [],
+        ranges=[
+            {"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]},
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]},
+        ],
+    )
+    bounds = resolve_fix_bounds(info)
+    assert bounds.versions == ("2.0.0",)
+    assert bounds.all_bounded
+
+
+def test_fix_bounds_same_fixed_twice_with_different_introductions():
+    """Overlapping groups that share one fix version still trust that fix."""
+    info = _pkg_info_from_events(
+        [],
+        ranges=[
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]},
+            {
+                "type": "ECOSYSTEM",
+                "events": [{"introduced": "1.5"}, {"fixed": "2.0.0"}],
+            },
+        ],
+    )
+    bounds = resolve_fix_bounds(info)
+    assert bounds.versions == ("2.0.0",)
+    assert bounds.all_bounded
+
+
+def test_fix_bounds_disjoint_fixes():
+    """Two distinct fix versions identify disjoint release branches: the
+    policy uses both, below-every vs at-or-above-every (OSIDB-5953)."""
+    info = _pkg_info_from_events(
+        [],
+        ranges=[
+            {
+                "type": "ECOSYSTEM",
+                "events": [
+                    {"introduced": "2.15.0"},
+                    {"fixed": "2.18.6"},
+                    {"introduced": "2.19.0"},
+                    {"fixed": "2.21.1"},
+                ],
+            }
+        ],
+    )
+    bounds = resolve_fix_bounds(info)
+    assert bounds.versions == ("2.18.6", "2.21.1")
+    assert bounds.all_bounded
+
+
+def test_fix_bounds_fixed_plus_open_ended_group():
+    """An open-ended group is not covered by the other group's fix: without
+    all groups bounded nothing at or above the known fixes is conclusive."""
+    info = _pkg_info_from_events(
+        [],
+        ranges=[
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]},
+            {"type": "ECOSYSTEM", "events": [{"introduced": "3.0.0"}]},
+        ],
+    )
+    bounds = resolve_fix_bounds(info)
+    assert bounds.versions == ("2.0.0",)
+    assert not bounds.all_bounded
+
+
+def test_fix_bounds_fixed_plus_last_affected_group():
+    """A ``last_affected`` group carries no first-fixed version either."""
+    info = _pkg_info_from_events(
+        [],
+        ranges=[
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]},
+            {
+                "type": "ECOSYSTEM",
+                "events": [{"introduced": "3.0.0"}, {"last_affected": "3.5.0"}],
+            },
+        ],
+    )
+    bounds = resolve_fix_bounds(info)
+    assert bounds.versions == ("2.0.0",)
+    assert not bounds.all_bounded
+
+
+def test_fix_bounds_introduced_only_has_no_fix():
+    """An open-ended range (no fix released yet) has no fix boundary to trust."""
+    bounds = resolve_fix_bounds(_pkg_info_from_events([{"introduced": "7.75.0"}]))
+    assert bounds.versions == ()
+    assert not bounds.all_bounded
+
+
+def test_fix_bounds_last_affected_is_not_a_first_fixed():
+    """``last_affected`` does not identify the first fixed version: the
+    version after it is not necessarily fixed (OSIDB-5953)."""
+    bounds = resolve_fix_bounds(
+        _pkg_info_from_events([{"introduced": "0.1.0"}, {"last_affected": "0.10.65"}])
+    )
+    assert bounds.versions == ()
+    assert not bounds.all_bounded
+
+
+def test_fix_bounds_legacy_single_range_fields():
+    """The legacy single-range fallback fields resolve like one group."""
+    bounds = resolve_fix_bounds(
+        OsvPackageInfo(
+            name="x",
+            ecosystem="generic",
+            purl="",
+            introduced="7.75.0",
+            fixed="8.22.0",
+            last_affected="",
+        )
+    )
+    assert bounds.versions == ("8.22.0",)
+    assert bounds.all_bounded
+
+
+def test_fix_bounds_merged_entries_share_one_fix():
+    """match_component_to_upstream merges matching entries; shared fix wins."""
+    upstream_purls = [
+        {
+            "purl": "pkg:generic/curl",
+            "name": "curl",
+            "ecosystem": "Linux",
+            "ranges": [
+                {
+                    "type": "ECOSYSTEM",
+                    "events": [{"introduced": "0"}, {"fixed": "8.22.0"}],
+                }
+            ],
+            "versions": [],
+        },
+        {
+            "purl": "pkg:generic/curl",
+            "name": "curl",
+            "ecosystem": "Linux",
+            "ranges": [
+                {
+                    "type": "ECOSYSTEM",
+                    "events": [{"introduced": "7.9"}, {"fixed": "8.22.0"}],
+                }
+            ],
+            "versions": [],
+        },
+    ]
+    merged = match_component_to_upstream("curl", upstream_purls)
+    assert merged is not None
+    bounds = resolve_fix_bounds(merged)
+    assert bounds.versions == ("8.22.0",)
+    assert bounds.all_bounded
 
 
 # ── match_component_to_upstream ───────────────────────────────────────────────
