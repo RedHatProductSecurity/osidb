@@ -14,7 +14,7 @@ from django.db.models import JSONField, Q
 from django.utils import timezone
 from psqlextra.fields import HStoreField
 
-from apps.bbsync.constants import SYNC_FLAWS_TO_BZ, SYNC_FLAWS_TO_BZ_ASYNCHRONOUSLY
+from apps.bbsync.constants import SYNC_FLAWS_TO_BZ
 from apps.bbsync.mixins import BugzillaSyncMixin
 from apps.taskman.constants import (
     JIRA_AUTH_TOKEN,
@@ -1059,20 +1059,18 @@ class Flaw(
         # TODO we have no tracker resolution for now
         return False
 
-    def bzsync(self, *args, force_synchronous_sync=False, **kwargs):
+    def bzsync(self, *args, **kwargs):
         """
         Bugzilla sync of the Flaw instance
+
+        The sync is always performed asynchronously via BZSyncManager.
         """
         if not SYNC_FLAWS_TO_BZ:
             return
 
-        # switch of sync/async processing
-        if SYNC_FLAWS_TO_BZ_ASYNCHRONOUSLY and not force_synchronous_sync:
-            # Process the bzsync asynchronously
-            BZSyncManager.check_for_reschedules()
-            BZSyncManager.schedule(str(self.uuid))
-        else:
-            self._perform_bzsync(bz_api_key=kwargs.get("bz_api_key"), no_alerts=True)
+        # Process the bzsync asynchronously
+        BZSyncManager.check_for_reschedules()
+        BZSyncManager.schedule(str(self.uuid))
 
     def _perform_bzsync(self, *args, bz_api_key=None, no_alerts=False, **kwargs):
         """

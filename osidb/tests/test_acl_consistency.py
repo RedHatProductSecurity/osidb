@@ -14,7 +14,6 @@ from django.db.models.query import QuerySet
 from osidb.models import Affect, AliasLabel, Tracker
 from osidb.tests.factories import (
     AffectFactory,
-    FlawCommentFactory,
     FlawFactory,
     FlawReferenceFactory,
     PsModuleFactory,
@@ -437,32 +436,22 @@ class TestCollectObjectsForAclUpdate:
             acl_write=embargoed_write_groups,
         )
 
-        flaw2_comment = FlawCommentFactory(
-            flaw=flaw2,
-            acl_read=embargoed_read_groups,
-            acl_write=embargoed_write_groups,
-        )
         flaw2_reference = FlawReferenceFactory(
             flaw=flaw2,
             acl_read=embargoed_read_groups,
             acl_write=embargoed_write_groups,
         )
 
-        # flaw1_comment does not use CustomQuerySetUpdatedDt, flaw1_reference
-        # does -- cover both when checking that unembargo() does not bump
-        # nested updated_dt (mid-air collision prevention).
-        flaw1_comment = FlawCommentFactory(
-            flaw=flaw1,
-            acl_read=embargoed_read_groups,
-            acl_write=embargoed_write_groups,
-        )
+        # flaw1_reference uses CustomQuerySetUpdatedDt -- check that
+        # unembargo() does not bump nested updated_dt (mid-air collision
+        # prevention).
         flaw1_reference = FlawReferenceFactory(
             flaw=flaw1,
             acl_read=embargoed_read_groups,
             acl_write=embargoed_write_groups,
         )
         pre_unembargo_updated_dts = {
-            obj: obj.updated_dt for obj in (affect1, flaw1_comment, flaw1_reference)
+            obj: obj.updated_dt for obj in (affect1, flaw1_reference)
         }
 
         # Alerts are attached via a GenericRelation, so they are not
@@ -521,8 +510,6 @@ class TestCollectObjectsForAclUpdate:
         assert flaw2.acl_read == embargoed_read_groups
         affect2.refresh_from_db()
         assert affect2.acl_read == embargoed_read_groups
-        flaw2_comment.refresh_from_db()
-        assert flaw2_comment.acl_read == embargoed_read_groups
         flaw2_reference.refresh_from_db()
         assert flaw2_reference.acl_read == embargoed_read_groups
 

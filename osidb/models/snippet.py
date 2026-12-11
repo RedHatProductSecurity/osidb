@@ -5,7 +5,6 @@ from typing import Union
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
-from collectors.bzimport.constants import BZ_API_KEY
 from osidb.acls import ACL
 from osidb.mixins import ACLMixin, AlertMixin, TrackingMixin, validator
 
@@ -144,7 +143,7 @@ class Snippet(ACLMixin, AlertMixin, TrackingMixin):
         self.save()
 
         flaw.save(
-            bz_api_key=BZ_API_KEY,
+            bbsync=True,
             raise_validation_error=False,
             auto_timestamps=False,
             *args,

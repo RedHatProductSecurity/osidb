@@ -20,7 +20,6 @@ from osidb.models import (
     AffectCVSS,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawReference,
     FlawSource,
@@ -303,23 +302,6 @@ class AffectFactory(BaseFactory):
         # so we can explicitly assign them
         affect.save(auto_timestamps=False)
         return affect
-
-
-class FlawCommentFactory(factory.django.DjangoModelFactory):
-    class Meta:
-        model = FlawComment
-
-    created_dt = factory.Faker("date_time", tzinfo=UTC)
-    updated_dt = factory.Faker("date_time", tzinfo=UTC)
-    external_system_id = factory.sequence(lambda n: f"fake-external-id{n}")
-    synced_to_bz = False
-
-    # let us inherit the parent flaw ACLs if not specified
-    acl_read = factory.LazyAttribute(lambda o: o.flaw.acl_read)
-    acl_write = factory.LazyAttribute(lambda o: o.flaw.acl_write)
-    text = "some comment text"
-
-    flaw = factory.SubFactory(FlawFactory)
 
 
 class UpstreamDataFactory(factory.django.DjangoModelFactory):

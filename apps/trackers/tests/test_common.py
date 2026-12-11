@@ -9,7 +9,6 @@ import pytest
 
 from apps.sla.models import SLAPolicy, SLOPolicy
 from apps.sla.tests.test_framework import load_policies
-from apps.trackers.bugzilla.query import TrackerBugzillaQueryBuilder
 from apps.trackers.common import TrackerQueryBuilder
 from apps.trackers.exceptions import (
     MissingVulnerabilityIssueFieldError,
@@ -1164,26 +1163,6 @@ class TestTrackerQueryBuilderSLO:
             source="REDHAT",
         )
 
-        # Bugzilla tracker context
-        ps_module1 = PsModuleFactory(
-            bts_key="BZPROJECT",
-            bts_name="bugzilla",
-        )
-        ps_update_stream1 = PsUpdateStreamFactory(ps_module=ps_module1)
-        affect1 = AffectFactory(
-            flaw=flaw,
-            impact=Impact.NOVALUE,
-            affectedness=Affect.AffectAffectedness.AFFECTED,
-            resolution=Affect.AffectResolution.DELEGATED,
-            ps_update_stream=ps_update_stream1.name,
-        )
-        tracker1 = TrackerFactory(
-            affects=[affect1],
-            embargoed=flaw.embargoed,
-            ps_update_stream=ps_update_stream1.name,
-            type=Tracker.TrackerType.BUGZILLA,
-        )
-
         # Jira tracker context
         ps_module2 = PsModuleFactory(
             bts_key="FOOPROJECT",
@@ -1246,10 +1225,6 @@ slo:
 
         # check that the SLO fields are always in the query
         # but has a non-empty value only when SLO is applied
-
-        query = TrackerBugzillaQueryBuilder(tracker1).query
-        assert "deadline" in query
-        assert bool(query["deadline"]) is under_slo
 
         query = TrackerJiraQueryBuilder(tracker2).query
         assert "duedate" in query["fields"]

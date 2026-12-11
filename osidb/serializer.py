@@ -35,7 +35,6 @@ from osidb.models import (
     CollaboratorLabel,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawLabel,
     FlawReference,
@@ -889,27 +888,7 @@ class TrackerPostSerializer(TrackerSerializer):
     ps_update_stream = serializers.CharField(max_length=100, required=True)
 
 
-class CommentSerializer(AlertMixinSerializer, TrackingMixinSerializer):
-    """FlawComment serializer for use by FlawSerializer"""
-
-    class Meta:
-        """filter fields"""
-
-        model = FlawComment
-        fields = (
-            [
-                "uuid",
-                "text",
-                "external_system_id",
-                "creator",
-                "is_private",
-            ]
-            + AlertMixinSerializer.Meta.fields
-            + TrackingMixinSerializer.Meta.fields
-        )
-
-
-class BugzillaBareSyncMixinSerializer(BugzillaAPIKeyMixin, serializers.ModelSerializer):
+class BugzillaBareSyncMixinSerializer(serializers.ModelSerializer):
     """
     Serializer mixin class implementing special handling of model saving
     required to perform Bugzilla sync as part of the save procedure.
@@ -923,7 +902,7 @@ class BugzillaBareSyncMixinSerializer(BugzillaAPIKeyMixin, serializers.ModelSeri
         Sync the already-created instance to bugzilla and sync&save it back to
         the database.
         """
-        instance.save(bz_api_key=self.get_bz_api_key())
+        instance.save(bbsync=True)
         return instance
 
     def update(self, instance):
@@ -931,7 +910,7 @@ class BugzillaBareSyncMixinSerializer(BugzillaAPIKeyMixin, serializers.ModelSeri
         Sync the already-created instance to bugzilla and sync&save it back to
         the database.
         """
-        instance.save(bz_api_key=self.get_bz_api_key())
+        instance.save(bbsync=True)
         return instance
 
     class Meta:
@@ -939,7 +918,7 @@ class BugzillaBareSyncMixinSerializer(BugzillaAPIKeyMixin, serializers.ModelSeri
         abstract = True
 
 
-class BugzillaSyncMixinSerializer(BaseSerializer, BugzillaAPIKeyMixin):
+class BugzillaSyncMixinSerializer(BaseSerializer):
     """
     serializer mixin class implementing special handling of the models
     which need to perform Bugzilla sync as part of the save procedure
@@ -948,22 +927,22 @@ class BugzillaSyncMixinSerializer(BaseSerializer, BugzillaAPIKeyMixin):
     def create(self, validated_data):
         """
         perform the ordinary instance create
-        with providing BZ API key while saving
+        and request the Bugzilla sync while saving
         """
         skip_bz_sync = validated_data.pop("skip_bz_sync", False)
 
         instance = super().create(validated_data)
         if not skip_bz_sync:
-            instance.bzsync(bz_api_key=self.get_bz_api_key())
+            instance.bzsync(bbsync=True)
         return instance
 
     def update(self, instance, validated_data, *args, **kwargs):
         """
         perform the ordinary instance update
-        with providing BZ API key while saving
+        and request the Bugzilla sync while saving
         """
         if not validated_data.pop("skip_bz_sync", False):
-            kwargs["bz_api_key"] = self.get_bz_api_key()
+            kwargs["bbsync"] = True
 
         return super().update(instance, validated_data, *args, **kwargs)
 
@@ -1306,9 +1285,8 @@ class AffectSerializer(
         # perform the tracker update
         # could be done async eventually
         tracker.save(
-            # the serializer does not care for the backend system
-            # therefore at this point we simply require both secrets
-            bz_api_key=self.get_bz_api_key(),
+            # only Jira trackers are synced on a flaw/affect change;
+            # Bugzilla trackers are create-only and filed via the tracker API
             jira_token=self.get_jira_token(),
             jira_email=self.get_jira_email(),
             # do not raise validation errors here as the tracker is not what
@@ -1693,10 +1671,9 @@ class FlawPackageVersionSerializerMixin:
                 package=package_instance,
             )
 
-        # NOTE: Bugzilla sync needs to have the equivalent of these 2 lines from
+        # NOTE: Bugzilla sync needs to have the equivalent of this line from
         #       BugzillaBareSyncMixinSerializer.create() executed before the return:
-        #           bzkey = self._BugzillaBareSyncMixinSerializer__get_bz_api_key()
-        #           package_instance.save(bz_api_key=bzkey)
+        #           package_instance.save(bbsync=True)
         #       This is ensured by the MRO of
         #       FlawPackageVersionSerializer.create() and the following line:
         package_instance = super().create(package_instance)
@@ -1756,10 +1733,9 @@ class FlawPackageVersionSerializerMixin:
                 package=package_instance,
             )
 
-        # NOTE: Bugzilla sync needs to have the equivalent of these 2 lines from
+        # NOTE: Bugzilla sync needs to have the equivalent of this line from
         #       BugzillaBareSyncMixinSerializer.update() executed before the return:
-        #           bzkey = self._BugzillaBareSyncMixinSerializer__get_bz_api_key()
-        #           package_instance.save(bz_api_key=bzkey)
+        #           package_instance.save(bbsync=True)
         #       This is ensured by the MRO of
         #       FlawPackageVersionSerializer.update() and the following line:
         try:
@@ -2430,7 +2406,6 @@ class FlawSerializer(
     cve_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     trackers = FlawAffectsTrackersField(source="*", read_only=True)
     affects = serializers.SerializerMethodField()
-    comments = CommentSerializer(many=True, read_only=True)
     acknowledgments = FlawAcknowledgmentSerializer(many=True, read_only=True)
     references = FlawReferenceSerializer(many=True, read_only=True)
     cvss_scores = FlawCVSSSerializer(many=True, read_only=True)
@@ -2530,7 +2505,6 @@ class FlawSerializer(
                 "nist_cvss_validation",
                 "upstream_data",
                 "affects",
-                "comments",
                 "meta_attr",
                 "aegis_meta",
                 "assist_meta",
@@ -2722,9 +2696,8 @@ class FlawSerializer(
             # perform the tracker update
             # could be done async eventually
             tracker.save(
-                # the serializer does not care for the backend system
-                # therefore at this point we simply require both secrets
-                bz_api_key=self.get_bz_api_key(),
+                # only Jira trackers are synced on a flaw/affect change;
+                # Bugzilla trackers are create-only and filed via the tracker API
                 jira_token=self.get_jira_token(),
                 jira_email=self.get_jira_email(),
                 # do not raise validation errors here as the tracker is not what
@@ -2945,46 +2918,6 @@ class UserSerializer(serializers.ModelSerializer):
         ]
 
 
-class FlawCommentSerializer(
-    CommentSerializer,
-    ACLMixinSerializer,
-    BugzillaSyncMixinSerializer,
-    IncludeExcludeFieldsMixin,
-):
-    """FlawComment serializer for use by flaw_comments endpoint"""
-
-    def create(self, validated_data):
-        """
-        Create FlawComment instance by deserializing input.
-        """
-        return super().create(validated_data)
-
-    class Meta:
-        """filter fields"""
-
-        model = FlawComment
-        fields = (
-            [
-                "flaw",
-                "text",
-            ]
-            + CommentSerializer.Meta.fields
-            + ACLMixinSerializer.Meta.fields
-        )
-        read_only_fields = [
-            "external_system_id",
-        ]
-
-
-@extend_schema_serializer(exclude_fields=["external_system_id", "flaw", "updated_dt"])
-class FlawCommentPostSerializer(FlawCommentSerializer):
-    # Extra serializer for POST request because some fields are not
-    # submittable by the client and their submit values are hardwired
-    # in create().
-    # This class is just for schema generation, not for actual execution.
-    pass
-
-
 class IntegrationTokenGetSerializer(serializers.Serializer):
     jira = serializers.CharField(allow_null=True)
     bugzilla = serializers.CharField(allow_null=True)
@@ -3003,7 +2936,6 @@ class IntegrationTokenPatchSerializer(serializers.Serializer):
 
 
 class IncidentRequestSerializer(serializers.Serializer):
-    comment = serializers.CharField(write_only=True)
     kind = serializers.ChoiceField(choices=Flaw.FlawMajorIncident.request_states())
 
 

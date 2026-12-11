@@ -841,22 +841,15 @@ class TestEndpointsAtomicity:
 
 class TestEndpointsBZAPIKey:
     """
-    Bugzilla API key specific tests
+    tests that the Bugzilla API key is no longer required on the flaw write API
+    (the flaw Bugzilla sync is triggered by the write itself and performed
+    asynchronously under the service account)
     """
 
-    def test_flaw_create_no_bz_api_key(
-        self,
-        auth_client,
-        test_api_uri,
-        set_hvac_test_env_vars,
-        mock_hvac_client_instance,
-    ):
+    def test_flaw_create_without_bz_api_key(self, auth_client, test_api_uri):
         """
-        test that creating a Flaw is rejected when no Bugzilla API key is provided
+        test that creating a Flaw works without providing a Bugzilla API key
         """
-        mock_hvac_client_instance.secrets.kv.v2.read_secret_version.return_value = {
-            "data": {"data": {}}
-        }
         flaw_data = {
             "title": "Foo",
             "comment_zero": "test",
@@ -866,7 +859,6 @@ class TestEndpointsBZAPIKey:
             "reported_dt": "2022-11-22T15:55:22.830Z",
             "unembargo_dt": "2000-1-1T22:03:26.065Z",
             "embargoed": False,
-            "jira_api_key": "SECRET",
         }
 
         response = auth_client().post(
@@ -875,24 +867,12 @@ class TestEndpointsBZAPIKey:
             format="json",
             HTTP_JIRA_API_KEY="SECRET",
         )
-        assert response.status_code == 400
-        assert '"Bugzilla-Api-Key":"This HTTP header is required' in str(
-            response.content
-        )
+        assert response.status_code == 201
 
-    def test_flaw_update_no_bz_api_key(
-        self,
-        auth_client,
-        test_api_uri,
-        set_hvac_test_env_vars,
-        mock_hvac_client_instance,
-    ):
+    def test_flaw_update_without_bz_api_key(self, auth_client, test_api_uri):
         """
-        test that updating a Flaw is rejected when no Bugzilla API key is provided
+        test that updating a Flaw works without providing a Bugzilla API key
         """
-        mock_hvac_client_instance.secrets.kv.v2.read_secret_version.return_value = {
-            "data": {"data": {}}
-        }
         flaw = FlawFactory(embargoed=False)
         AffectFactory(flaw=flaw)
         response = auth_client().get(f"{test_api_uri}/flaws/{flaw.uuid}")
@@ -907,11 +887,9 @@ class TestEndpointsBZAPIKey:
                 "updated_dt": flaw.updated_dt,
             },
             format="json",
+            HTTP_JIRA_API_KEY="SECRET",
         )
-        assert response.status_code == 400
-        assert '"Bugzilla-Api-Key":"This HTTP header is required' in str(
-            response.content
-        )
+        assert response.status_code == 200
 
 
 class TestCustomExceptionHandling:

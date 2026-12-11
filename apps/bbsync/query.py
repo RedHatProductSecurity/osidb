@@ -1,15 +1,12 @@
 import json
-from datetime import timedelta
 from itertools import chain
-
-from django.utils import timezone
 
 from apps.bbsync.constants import MAX_SUMMARY_LENGTH, MULTIPLE_DESCRIPTIONS_SUBSTITUTION
 from apps.bbsync.exceptions import UnsavableModelError
 from collectors.bzimport.constants import ANALYSIS_TASK_PRODUCT
 from osidb.cc import BugzillaFlawCCBuilder
 from osidb.helpers import cve_id_comparator, filter_cves
-from osidb.models import Flaw, FlawComment, Impact, PsModule
+from osidb.models import Flaw, Impact, PsModule
 
 from .constants import DATE_FMT
 
@@ -177,7 +174,6 @@ class FlawBugzillaQueryBuilder(BugzillaQueryBuilder):
         self.generate_groups()
         self.generate_deadline()
         self.generate_cc()
-        self.generate_comment()
         self.generate_fixed_in()
 
     def generate_base(self):
@@ -471,33 +467,6 @@ class FlawBugzillaQueryBuilder(BugzillaQueryBuilder):
 
         # update CC in meta_attr by just accumulating
         self.cc = list(set(self.cc) | set(add_cc))
-
-    def generate_comment(self):
-        """
-        Performs best-effort sending of new comments to bugzilla.
-        Assumes that when a comment is created via API, the processing is quick enough to
-        reach this point within 20 seconds.
-        If a comment doesn't get sent but is committed to the database, it's not resent later.
-        """
-        # If for some reason a comment doesn't get sent to BZ (e.g. disabling bbsync temporarily),
-        # avoid sending it once the comment is old (that would create confusion in BZ).
-        past_20s = timezone.now() - timedelta(seconds=20)
-
-        pending_comment = (
-            FlawComment.objects.filter(flaw=self.flaw)
-            .filter(external_system_id="")
-            .filter(synced_to_bz=False)
-            .filter(created_dt__gte=past_20s)
-            .last()
-        )
-
-        if pending_comment:
-            self._query["comment"] = {
-                "body": pending_comment.text,
-                "is_private": pending_comment.is_private,
-            }
-            pending_comment.synced_to_bz = True
-            pending_comment.save(auto_timestamps=False)
 
     def generate_fixed_in(self):
         """

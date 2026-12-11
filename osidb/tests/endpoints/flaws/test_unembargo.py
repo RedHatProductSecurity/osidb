@@ -13,7 +13,6 @@ from osidb.models import (
     AffectCVSS,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawReference,
     Package,
@@ -23,7 +22,6 @@ from osidb.tests.factories import (
     AffectCVSSFactory,
     AffectFactory,
     FlawAcknowledgmentFactory,
-    FlawCommentFactory,
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
@@ -103,8 +101,6 @@ class TestEndpointsFlawsUnembargo:
         )
         FlawAcknowledgmentFactory(flaw=flaw, affiliation="Corp1")
         FlawAcknowledgmentFactory(flaw=flaw, affiliation="Corp2")
-        FlawCommentFactory(flaw=flaw)
-        FlawCommentFactory(flaw=flaw)
         FlawCVSSFactory(flaw=flaw, version=FlawCVSS.CVSSVersion.VERSION4)
         FlawReferenceFactory(flaw=flaw)
         PackageFactory(flaw=flaw)
@@ -146,7 +142,6 @@ class TestEndpointsFlawsUnembargo:
             for instance in chain(
                 Flaw.objects.all(),
                 FlawAcknowledgment.objects.all(),
-                FlawComment.objects.all(),
                 FlawCVSS.objects.all(),
                 FlawReference.objects.all(),
                 Affect.objects.all(),
@@ -159,7 +154,6 @@ class TestEndpointsFlawsUnembargo:
         models = [
             Flaw,
             FlawAcknowledgment,
-            FlawComment,
             FlawCVSS,
             FlawReference,
             Affect,
