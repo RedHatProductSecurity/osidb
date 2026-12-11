@@ -327,14 +327,14 @@ version comparison engine with the scripted doubles from
 engine and what it does with the answer.
 
 The tests in ``apps/ace/tests/test_version_engine.py`` are the exception: they
-run the actual engine shipped in `lib-newtopia` (>= 1.2.0) and are skipped when
+run the actual engine shipped in `lib-newtopia` (>= 1.2.1) and are skipped when
 the package is missing. To run them locally, install the package into the
 testrunner container and use the dedicated make target:
 
 ```bash
 export PRODSEC_PYPI_INDEX_URL=...  # internal Nexus simple-index URL
 podman exec -it testrunner uv pip install \
-  --index "$PRODSEC_PYPI_INDEX_URL" 'lib-newtopia>=1.2.0'
+  --index "$PRODSEC_PYPI_INDEX_URL" 'lib-newtopia>=1.2.1'
 
 make testrunner.ace-version-engine
 ```

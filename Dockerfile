@@ -63,7 +63,7 @@ RUN uv sync --frozen --no-dev && \
     rm -f /opt/app-root/src/pyproject.toml && \ 
     rm -f /opt/app-root/src/uv.lock
 
-# Optional: install lib-newtopia (>= 1.2.0, which provides the version range
+# Optional: install lib-newtopia (>= 1.2.1, which provides the version range
 # engine consumed by apps/ace) from the internal Nexus repository to enable
 # automatic affect creation (ACE). Pass the Nexus simple-index URL via
 # PRODSEC_PYPI_INDEX_URL; if not set the package is not installed and ACE runs
@@ -72,7 +72,7 @@ ARG PRODSEC_PYPI_INDEX_URL=""
 RUN if [ -n "$PRODSEC_PYPI_INDEX_URL" ]; then \
         uv pip install --no-cache --python "$UV_PROJECT_ENVIRONMENT/bin/python" \
             --extra-index-url "$PRODSEC_PYPI_INDEX_URL" \
-            'lib-newtopia>=1.2.0'; \
+            'lib-newtopia>=1.2.1'; \
     fi
 
 # Copy the project into the image
