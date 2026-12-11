@@ -20,7 +20,6 @@ from osidb.tests.factories import (
     AffectCVSSFactory,
     AffectFactory,
     FlawAcknowledgmentFactory,
-    FlawCommentFactory,
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
@@ -201,10 +200,6 @@ class TestAuditFlaw:
         assert flaw_ref.acl_read == embargoed_read_groups
         assert flaw_ref.acl_write == embargoed_write_groups
 
-        flaw_com = FlawCommentFactory(flaw=flaw)
-        assert flaw_com.acl_read == embargoed_read_groups
-        assert flaw_com.acl_write == embargoed_write_groups
-
         flaw_cvss = FlawCVSSFactory(flaw=flaw, version=FlawCVSS.CVSSVersion.VERSION4)
         assert flaw_cvss.acl_read == embargoed_read_groups
         assert flaw_cvss.acl_write == embargoed_write_groups
@@ -220,7 +215,6 @@ class TestAuditFlaw:
         assert pghistory.models.Events.objects.tracks(tracker).count() == 1
         assert pghistory.models.Events.objects.tracks(flaw_ack).count() == 1
         assert pghistory.models.Events.objects.tracks(flaw_ref).count() == 1
-        assert pghistory.models.Events.objects.tracks(flaw_com).count() == 1
         assert pghistory.models.Events.objects.tracks(flaw_cvss).count() == 1
         assert pghistory.models.Events.objects.tracks(affect_cvss).count() == 1
 
@@ -236,8 +230,6 @@ class TestAuditFlaw:
             assert pghistory.models.Events.objects.tracks(flaw_ack).count() == 0
         with transaction.atomic():
             assert pghistory.models.Events.objects.tracks(flaw_ref).count() == 0
-        with transaction.atomic():
-            assert pghistory.models.Events.objects.tracks(flaw_com).count() == 0
         with transaction.atomic():
             assert pghistory.models.Events.objects.tracks(flaw_cvss).count() == 0
         with transaction.atomic():

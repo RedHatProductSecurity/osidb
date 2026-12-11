@@ -35,7 +35,6 @@ from osidb.models import (
     CollaboratorLabel,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawLabel,
     FlawReference,
@@ -887,26 +886,6 @@ class TrackerPostSerializer(TrackerSerializer):
     # not yet existing but otherwise mandatory fields
     # and make the PS update stream a mandatory field
     ps_update_stream = serializers.CharField(max_length=100, required=True)
-
-
-class CommentSerializer(AlertMixinSerializer, TrackingMixinSerializer):
-    """FlawComment serializer for use by FlawSerializer"""
-
-    class Meta:
-        """filter fields"""
-
-        model = FlawComment
-        fields = (
-            [
-                "uuid",
-                "text",
-                "external_system_id",
-                "creator",
-                "is_private",
-            ]
-            + AlertMixinSerializer.Meta.fields
-            + TrackingMixinSerializer.Meta.fields
-        )
 
 
 class BugzillaBareSyncMixinSerializer(BugzillaAPIKeyMixin, serializers.ModelSerializer):
@@ -2430,7 +2409,6 @@ class FlawSerializer(
     cve_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     trackers = FlawAffectsTrackersField(source="*", read_only=True)
     affects = serializers.SerializerMethodField()
-    comments = CommentSerializer(many=True, read_only=True)
     acknowledgments = FlawAcknowledgmentSerializer(many=True, read_only=True)
     references = FlawReferenceSerializer(many=True, read_only=True)
     cvss_scores = FlawCVSSSerializer(many=True, read_only=True)
@@ -2530,7 +2508,6 @@ class FlawSerializer(
                 "nist_cvss_validation",
                 "upstream_data",
                 "affects",
-                "comments",
                 "meta_attr",
                 "aegis_meta",
                 "assist_meta",
@@ -2945,46 +2922,6 @@ class UserSerializer(serializers.ModelSerializer):
         ]
 
 
-class FlawCommentSerializer(
-    CommentSerializer,
-    ACLMixinSerializer,
-    BugzillaSyncMixinSerializer,
-    IncludeExcludeFieldsMixin,
-):
-    """FlawComment serializer for use by flaw_comments endpoint"""
-
-    def create(self, validated_data):
-        """
-        Create FlawComment instance by deserializing input.
-        """
-        return super().create(validated_data)
-
-    class Meta:
-        """filter fields"""
-
-        model = FlawComment
-        fields = (
-            [
-                "flaw",
-                "text",
-            ]
-            + CommentSerializer.Meta.fields
-            + ACLMixinSerializer.Meta.fields
-        )
-        read_only_fields = [
-            "external_system_id",
-        ]
-
-
-@extend_schema_serializer(exclude_fields=["external_system_id", "flaw", "updated_dt"])
-class FlawCommentPostSerializer(FlawCommentSerializer):
-    # Extra serializer for POST request because some fields are not
-    # submittable by the client and their submit values are hardwired
-    # in create().
-    # This class is just for schema generation, not for actual execution.
-    pass
-
-
 class IntegrationTokenGetSerializer(serializers.Serializer):
     jira = serializers.CharField(allow_null=True)
     bugzilla = serializers.CharField(allow_null=True)
@@ -3003,7 +2940,8 @@ class IntegrationTokenPatchSerializer(serializers.Serializer):
 
 
 class IncidentRequestSerializer(serializers.Serializer):
-    comment = serializers.CharField(write_only=True)
+    # kept for backward compatibility but no longer stored anywhere
+    comment = serializers.CharField(write_only=True, required=False, allow_blank=True)
     kind = serializers.ChoiceField(choices=Flaw.FlawMajorIncident.request_states())
 
 

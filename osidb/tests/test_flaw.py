@@ -18,7 +18,6 @@ from osidb.models import (
     CollaboratorLabelDefinition,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawReference,
     FlawSource,
@@ -29,7 +28,6 @@ from osidb.tests.factories import (
     AffectCVSSFactory,
     AffectFactory,
     FlawAcknowledgmentFactory,
-    FlawCommentFactory,
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
@@ -150,20 +148,6 @@ class TestFlaw:
         assert len(all_affects) == 2
         assert affect1 in all_affects
         assert affect2 in all_affects
-
-        comment1 = FlawCommentFactory(flaw=vuln_1)
-        comment2 = FlawComment(
-            flaw=vuln_1,
-            external_system_id="9999991",
-            acl_read=self.acl_read,
-            acl_write=self.acl_write,
-            text="some comment text",
-        )
-        comment2.save()
-        all_comments = vuln_1.comments.all()
-        assert len(all_comments) == 2
-        assert comment1 in all_comments
-        assert comment2 in all_comments
 
         reference1 = FlawReferenceFactory(flaw=vuln_1)
         reference2 = FlawReference.objects.create_flawreference(
@@ -626,14 +610,6 @@ class TestFlaw:
             f = FlawFactory(embargoed=False, source=FlawSource.REDHAT)
         og_local_updated_dt = f.local_updated_dt
         FlawAcknowledgmentFactory(flaw=f)
-        assert Flaw.objects.get(pk=f.uuid).local_updated_dt > og_local_updated_dt
-
-    @pytest.mark.enable_signals
-    def test_local_updated_dt_flaw_comment(self):
-        with freeze_time(tzdatetime(1998, 2, 25, 13, 27, 0)):
-            f = FlawFactory(embargoed=False)
-        og_local_updated_dt = f.local_updated_dt
-        FlawCommentFactory(flaw=f)
         assert Flaw.objects.get(pk=f.uuid).local_updated_dt > og_local_updated_dt
 
     @pytest.mark.enable_signals

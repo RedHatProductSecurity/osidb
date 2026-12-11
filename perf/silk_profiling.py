@@ -132,10 +132,6 @@ class ProfilingUser(HttpUser):
                 name += f"/{sub}"
             self.client.get(path, headers=self.auth_headers, name=name)
 
-    @task(4)
-    def flaw_comments(self):
-        self._flaw_subresource("comments")
-
     @task(3)
     def flaw_cvss_scores(self):
         self._flaw_subresource("cvss_scores")

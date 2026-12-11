@@ -2,15 +2,13 @@ import uuid
 
 import pytest
 from django.conf import settings
-from django.utils import timezone
 
 from apps.bbsync.constants import MAX_SUMMARY_LENGTH
 from apps.bbsync.query import FlawBugzillaQueryBuilder
 from osidb.core import generate_acls
-from osidb.models import Affect, Flaw, FlawComment, FlawSource, Snippet, Tracker
+from osidb.models import Affect, Flaw, FlawSource, Snippet, Tracker
 from osidb.tests.factories import (
     AffectFactory,
-    FlawCommentFactory,
     FlawFactory,
     PackageFactory,
     PackageVerFactory,
@@ -348,7 +346,6 @@ class TestGenerateGroups:
         there are no or empty groups in BZ query
         """
         flaw = FlawFactory(bz_id=None, embargoed=False, meta_attr={})
-        FlawCommentFactory(flaw=flaw)
         ps_module = PsModuleFactory(
             bts_groups={
                 "embargoed": [
@@ -381,7 +378,6 @@ class TestGenerateGroups:
         there are expected groups in BZ query
         """
         flaw = FlawFactory(bz_id=None, embargoed=True, meta_attr={})
-        FlawCommentFactory(flaw=flaw)
         ps_module = PsModuleFactory(
             bts_groups={
                 "embargoed": [
@@ -418,7 +414,6 @@ class TestGenerateGroups:
         the redhat group is never being added
         """
         flaw = FlawFactory(embargoed=True)
-        FlawCommentFactory(flaw=flaw)
         ps_module = PsModuleFactory(
             bts_groups={
                 "embargoed": [
@@ -454,7 +449,6 @@ class TestGenerateGroups:
             embargoed=False,
             meta_attr={"groups": '["private", "qe_staff", "security"]', "bz_id": "1"},
         )
-        FlawCommentFactory(flaw=flaw)
         ps_module = PsModuleFactory(
             bts_groups={
                 "embargoed": [
@@ -496,7 +490,6 @@ class TestGenerateGroups:
             embargoed=True,
             meta_attr={"groups": '["private", "qe_staff", "security"]', "bz_id": "1"},
         )
-        FlawCommentFactory(flaw=flaw)
         ps_module = PsModuleFactory(
             bts_groups={
                 "embargoed": [
@@ -545,42 +538,6 @@ class TestGenerateGroups:
         bbq = FlawBugzillaQueryBuilder(flaw)
         assert bbq.query["groups"] == ["redhat"]
         assert bbq.meta_attr["groups"] == '["redhat"]'
-
-
-class TestGenerateComment:
-    @pytest.mark.parametrize(
-        "is_private",
-        [
-            (False),
-            (True),
-        ],
-    )
-    def test_generate_comment(self, is_private):
-        """
-        test generating a new comment
-        """
-        flaw = FlawFactory()
-        FlawCommentFactory(
-            flaw=flaw,
-            text="Hello World",
-            external_system_id="",
-            synced_to_bz=False,
-            created_dt=timezone.now(),
-            updated_dt=timezone.now(),
-            is_private=is_private,
-        )
-        orig_updated_dt = FlawComment.objects.get(external_system_id="").updated_dt
-        assert FlawComment.objects.get(external_system_id="").synced_to_bz is False
-
-        bbq = FlawBugzillaQueryBuilder(flaw)
-        assert bbq.query["comment"] == {
-            "body": "Hello World",
-            "is_private": is_private,
-        }
-        assert FlawComment.objects.get(external_system_id="").synced_to_bz is True
-        assert (
-            FlawComment.objects.get(external_system_id="").updated_dt == orig_updated_dt
-        )
 
 
 class TestGenerateFlags:

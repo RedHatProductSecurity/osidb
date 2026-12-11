@@ -16,7 +16,6 @@ from osidb.models import (
     AffectCVSS,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawLabelV2,
     FlawReference,
@@ -612,35 +611,10 @@ class Command(BaseCommand):
             flaws[-1].save(auto_timestamps=False)
 
     # ------------------------------------------------------------------
-    # Related objects (comments, acknowledgments, references, packages)
+    # Related objects (acknowledgments, references, packages)
     # ------------------------------------------------------------------
     def _create_related_objects(self, flaws):
         now = _now()
-        for flaw in flaws[: min(8, len(flaws))]:
-            acl_read, acl_write = _acls(flaw.is_embargoed)
-            FlawComment.objects.create(
-                flaw=flaw,
-                text=f"Initial triage comment for {flaw.cve_id or flaw.uuid}",
-                external_system_id=f"sample-{flaw.uuid}",
-                synced_to_bz=False,
-                acl_read=acl_read,
-                acl_write=acl_write,
-                created_dt=now,
-                updated_dt=now,
-            )
-            if flaw.impact in (Impact.CRITICAL, Impact.IMPORTANT):
-                FlawComment.objects.create(
-                    flaw=flaw,
-                    text="Priority escalation noted.",
-                    external_system_id=f"sample-priv-{flaw.uuid}",
-                    synced_to_bz=False,
-                    is_private=True,
-                    acl_read=acl_read,
-                    acl_write=acl_write,
-                    created_dt=now,
-                    updated_dt=now,
-                )
-
         # Acknowledgments on private-source flaws
         private_flaws = [
             f for f in flaws if f.source in (FlawSource.CUSTOMER, FlawSource.RESEARCHER)

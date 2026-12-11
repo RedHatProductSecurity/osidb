@@ -32,7 +32,6 @@ from osidb.models import (
     WorkflowLabel,
 )
 from osidb.models.flaw.acknowledgment import FlawAcknowledgment
-from osidb.models.flaw.comment import FlawComment
 from osidb.models.flaw.reference import FlawReference
 from osidb.tasks import async_send_email
 
@@ -150,7 +149,6 @@ def update_flaw_fields(sender, instance, **kwargs):
     update_major_incident_start_dt(instance)
 
 
-@receiver(post_save, sender=FlawComment)
 @receiver(post_save, sender=AliasLabel)
 @receiver(post_save, sender=BULabel)
 @receiver(post_save, sender=CollaboratorLabel)

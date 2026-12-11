@@ -2129,7 +2129,6 @@ paths:
           - affectcvss
           - flaw
           - flawacknowledgment
-          - flawcomment
           - flawcvss
           - flawreference
           - package
@@ -4521,237 +4520,6 @@ paths:
                     type: string
                   version:
                     type: string
-          description: ''
-  /osidb/api/v1/flaws/{flaw_id}/comments:
-    get:
-      operationId: osidb_api_v1_flaws_comments_list
-      description: List existing comments for a given flaw. Beware that freshly created
-        comments are not guaranteed to keep their original UUIDs, especially if multiple
-        comments are created simultaneously.
-      parameters:
-      - in: query
-        name: creator
-        schema:
-          type: string
-      - in: query
-        name: creator__in
-        schema:
-          type: array
-          items:
-            type: string
-        description: Multiple values may be separated by commas.
-        explode: false
-        style: form
-      - in: query
-        name: exclude_fields
-        schema:
-          type: array
-          items:
-            type: string
-        description: 'Exclude specified fields from the response. Multiple values
-          may be separated by commas. Dot notation can be used to filter on related
-          model fields. Example: `exclude_fields=field,related_model_field.field`'
-      - in: query
-        name: external_system_id
-        schema:
-          type: string
-      - in: query
-        name: external_system_id__in
-        schema:
-          type: array
-          items:
-            type: string
-        description: Multiple values may be separated by commas.
-        explode: false
-        style: form
-      - in: path
-        name: flaw_id
-        schema:
-          type: string
-        description: A string representing either the internal OSIDB UUID of the Flaw
-          resource or the CVE number corresponding to a Flaw
-        required: true
-      - in: query
-        name: include_fields
-        schema:
-          type: array
-          items:
-            type: string
-        description: 'Include only specified fields in the response. Multiple values
-          may be separated by commas. Dot notation can be used to filter on related
-          model fields. Example: `include_fields=field,related_model_field.field`'
-      - name: limit
-        required: false
-        in: query
-        description: Number of results to return per page.
-        schema:
-          type: integer
-      - name: offset
-        required: false
-        in: query
-        description: The initial index from which to return the results.
-        schema:
-          type: integer
-      - in: query
-        name: order
-        schema:
-          type: integer
-        description: Retrieve only FlawComment resource with the specified order number.
-          Regular flaw comments are numbered from 1 up.
-      - in: query
-        name: uuid
-        schema:
-          type: string
-          format: uuid
-      - in: query
-        name: uuid__in
-        schema:
-          type: array
-          items:
-            type: string
-            format: uuid
-        description: Multiple values may be separated by commas.
-        explode: false
-        style: form
-      tags:
-      - osidb
-      security:
-      - OsidbTokenAuthentication: []
-      - {}
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                allOf:
-                - $ref: '#/components/schemas/PaginatedFlawCommentList'
-                - type: object
-                  properties:
-                    dt:
-                      type: string
-                      format: date-time
-                    env:
-                      type: string
-                    revision:
-                      type: string
-                    version:
-                      type: string
-          description: ''
-    post:
-      operationId: osidb_api_v1_flaws_comments_create
-      description: Create a new comment for a given flaw. Beware that freshly created
-        comments are not guaranteed to keep their original UUIDs, especially if multiple
-        comments are created simultaneously.
-      parameters:
-      - in: header
-        name: Bugzilla-Api-Key
-        schema:
-          type: string
-        description: User generated api key for Bugzilla authentication.
-      - in: path
-        name: flaw_id
-        schema:
-          type: string
-        description: A string representing either the internal OSIDB UUID of the Flaw
-          resource or the CVE number corresponding to a Flaw
-        required: true
-      tags:
-      - osidb
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/FlawCommentPostRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/FlawCommentPostRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/FlawCommentPostRequest'
-        required: true
-      security:
-      - OsidbTokenAuthentication: []
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                allOf:
-                - $ref: '#/components/schemas/FlawComment'
-                - type: object
-                  properties:
-                    dt:
-                      type: string
-                      format: date-time
-                    env:
-                      type: string
-                    revision:
-                      type: string
-                    version:
-                      type: string
-          description: ''
-  /osidb/api/v1/flaws/{flaw_id}/comments/{comment_id}:
-    get:
-      operationId: osidb_api_v1_flaws_comments_retrieve
-      description: Retrieve a single existing comments for a given flaw. Beware that
-        freshly created comments are not guaranteed to keep their original UUIDs,
-        especially if multiple comments are created simultaneously.
-      parameters:
-      - in: path
-        name: comment_id
-        schema:
-          type: string
-        description: A string representing the internal OSIDB UUID of the FlawComment
-          resource.
-        required: true
-      - in: query
-        name: exclude_fields
-        schema:
-          type: array
-          items:
-            type: string
-        description: 'Exclude specified fields from the response. Multiple values
-          may be separated by commas. Dot notation can be used to filter on related
-          model fields. Example: `exclude_fields=field,related_model_field.field`'
-      - in: path
-        name: flaw_id
-        schema:
-          type: string
-        description: A string representing either the internal OSIDB UUID of the Flaw
-          resource or the CVE number corresponding to a Flaw
-        required: true
-      - in: query
-        name: include_fields
-        schema:
-          type: array
-          items:
-            type: string
-        description: 'Include only specified fields in the response. Multiple values
-          may be separated by commas. Dot notation can be used to filter on related
-          model fields. Example: `include_fields=field,related_model_field.field`'
-      tags:
-      - osidb
-      security:
-      - OsidbTokenAuthentication: []
-      - {}
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                allOf:
-                - $ref: '#/components/schemas/FlawComment'
-                - type: object
-                  properties:
-                    dt:
-                      type: string
-                      format: date-time
-                    env:
-                      type: string
-                    revision:
-                      type: string
-                    version:
-                      type: string
           description: ''
   /osidb/api/v1/flaws/{flaw_id}/cvss_scores:
     get:
@@ -17454,67 +17222,6 @@ components:
       - name
       - priority
       - states
-    Comment:
-      type: object
-      description: FlawComment serializer for use by FlawSerializer
-      properties:
-        uuid:
-          type: string
-          format: uuid
-          readOnly: true
-        text:
-          type: string
-        external_system_id:
-          type: string
-          maxLength: 100
-        creator:
-          type: string
-          maxLength: 100
-        is_private:
-          type: boolean
-        alerts:
-          type: array
-          items:
-            $ref: '#/components/schemas/Alert'
-          readOnly: true
-        created_dt:
-          type: string
-          format: date-time
-          readOnly: true
-        updated_dt:
-          type: string
-          format: date-time
-          description: The updated_dt timestamp attribute is mandatory on update as
-            it is used to detect mit-air collisions.
-      required:
-      - alerts
-      - created_dt
-      - text
-      - updated_dt
-      - uuid
-    CommentRequest:
-      type: object
-      description: FlawComment serializer for use by FlawSerializer
-      properties:
-        text:
-          type: string
-          minLength: 1
-        external_system_id:
-          type: string
-          maxLength: 100
-        creator:
-          type: string
-          maxLength: 100
-        is_private:
-          type: boolean
-        updated_dt:
-          type: string
-          format: date-time
-          description: The updated_dt timestamp attribute is mandatory on update as
-            it is used to detect mit-air collisions.
-      required:
-      - text
-      - updated_dt
     ContactMethodEnum:
       enum:
       - email
@@ -17674,11 +17381,6 @@ components:
           items:
             $ref: '#/components/schemas/Affect'
           readOnly: true
-        comments:
-          type: array
-          items:
-            $ref: '#/components/schemas/Comment'
-          readOnly: true
         aegis_meta: {}
         assist_meta:
           oneOf:
@@ -17772,7 +17474,6 @@ components:
       - bz_id
       - classification
       - comment_zero
-      - comments
       - created_dt
       - cvss_scores
       - embargoed
@@ -18276,82 +17977,6 @@ components:
       required:
       - flaw
       - label
-    FlawComment:
-      type: object
-      description: FlawComment serializer for use by flaw_comments endpoint
-      properties:
-        flaw:
-          type: string
-          format: uuid
-        text:
-          type: string
-        uuid:
-          type: string
-          format: uuid
-          readOnly: true
-        external_system_id:
-          type: string
-          readOnly: true
-          default: ''
-        creator:
-          type: string
-          maxLength: 100
-        is_private:
-          type: boolean
-        alerts:
-          type: array
-          items:
-            $ref: '#/components/schemas/Alert'
-          readOnly: true
-        created_dt:
-          type: string
-          format: date-time
-          readOnly: true
-        updated_dt:
-          type: string
-          format: date-time
-          description: The updated_dt timestamp attribute is mandatory on update as
-            it is used to detect mit-air collisions.
-        embargoed:
-          type: boolean
-          description: The embargoed boolean attribute is technically read-only as
-            it just indirectly modifies the ACLs but is mandatory as it controls the
-            access to the resource.
-        visibility:
-          allOf:
-          - $ref: '#/components/schemas/VisibilityEnum'
-          readOnly: true
-          description: The visibility level of the resource based on ACL read groups.
-      required:
-      - alerts
-      - created_dt
-      - embargoed
-      - external_system_id
-      - flaw
-      - text
-      - updated_dt
-      - uuid
-      - visibility
-    FlawCommentPostRequest:
-      type: object
-      description: FlawComment serializer for use by flaw_comments endpoint
-      properties:
-        text:
-          type: string
-          minLength: 1
-        creator:
-          type: string
-          maxLength: 100
-        is_private:
-          type: boolean
-        embargoed:
-          type: boolean
-          description: The embargoed boolean attribute is technically read-only as
-            it just indirectly modifies the ACLs but is mandatory as it controls the
-            access to the resource.
-      required:
-      - embargoed
-      - text
     FlawLabel:
       type: object
       description: Flaw label serializer with type-specific fields
@@ -18708,11 +18333,6 @@ components:
           items:
             $ref: '#/components/schemas/Affect'
           readOnly: true
-        comments:
-          type: array
-          items:
-            $ref: '#/components/schemas/Comment'
-          readOnly: true
         aegis_meta: {}
         assist_meta:
           oneOf:
@@ -18806,7 +18426,6 @@ components:
       - bz_id
       - classification
       - comment_zero
-      - comments
       - created_dt
       - cvss_scores
       - embargoed
@@ -19291,11 +18910,6 @@ components:
           items:
             $ref: '#/components/schemas/AffectV1'
           readOnly: true
-        comments:
-          type: array
-          items:
-            $ref: '#/components/schemas/Comment'
-          readOnly: true
         aegis_meta: {}
         assist_meta:
           oneOf:
@@ -19383,7 +18997,6 @@ components:
       - bz_id
       - classification
       - comment_zero
-      - comments
       - created_dt
       - cvss_scores
       - embargoed
@@ -19522,11 +19135,9 @@ components:
         comment:
           type: string
           writeOnly: true
-          minLength: 1
         kind:
           $ref: '#/components/schemas/KindEnum'
       required:
-      - comment
       - kind
     IntegrationTokenGet:
       type: object
@@ -19997,29 +19608,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FlawCollaborator'
-    PaginatedFlawCommentList:
-      type: object
-      required:
-      - count
-      - results
-      properties:
-        count:
-          type: integer
-          example: 123
-        next:
-          type: string
-          nullable: true
-          format: uri
-          example: http://api.example.org/accounts/?offset=400&limit=100
-        previous:
-          type: string
-          nullable: true
-          format: uri
-          example: http://api.example.org/accounts/?offset=200&limit=100
-        results:
-          type: array
-          items:
-            $ref: '#/components/schemas/FlawComment'
     PaginatedFlawLabelList:
       type: object
       required:

@@ -99,7 +99,6 @@ from osidb.models.audit_history import (
 from osidb.models.audit_history import (
     pgh_diff as build_pgh_diff,
 )
-from osidb.models.flaw.comment import FlawComment
 from osidb.models.flaw.cvss import FlawCVSS
 from osidb.sync_manager import SyncManager
 
@@ -111,7 +110,6 @@ from .filters import (
     AffectV1Filter,
     AlertFilter,
     FlawAcknowledgmentFilter,
-    FlawCommentFilter,
     FlawCVSSFilter,
     FlawFilter,
     FlawPackageVersionFilter,
@@ -143,8 +141,6 @@ from .serializer import (
     FlawAcknowledgmentSerializer,
     FlawCollaboratorPostSerializer,
     FlawCollaboratorSerializer,
-    FlawCommentPostSerializer,
-    FlawCommentSerializer,
     FlawCVSSPostSerializer,
     FlawCVSSPutSerializer,
     FlawCVSSSerializer,
@@ -948,8 +944,6 @@ class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
     _BASE_PREFETCH_RELATED = (
         "acknowledgments",
         "acknowledgments__alerts",
-        "comments",
-        "comments__alerts",
         "cvss_scores",
         "cvss_scores__alerts",
         "package_versions",
@@ -977,7 +971,6 @@ class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
 
     _PREFETCH_RELATED_BY_FIELD = {
         "acknowledgments": ("acknowledgments", "acknowledgments__alerts"),
-        "comments": ("comments", "comments__alerts"),
         "cvss_scores": ("cvss_scores", "cvss_scores__alerts"),
         "package_versions": ("package_versions", "package_versions__alerts"),
         "references": ("references", "references__alerts"),
@@ -1103,7 +1096,6 @@ class FlawV1View(FlawView):
     queryset = Flaw.objects.prefetch_related(
         "acknowledgments",
         "alerts",
-        "comments",
         "cvss_scores",
         "package_versions",
         "references",
@@ -1448,70 +1440,6 @@ def integration_tokens(request: Request) -> Response:
             integration_repo.upsert_bz_token(current_user.username, bz_token)
         response = Response(status=HTTP_204_NO_CONTENT)
     return response
-
-
-@include_exclude_fields_extend_schema_view
-@extend_schema_view(
-    create=extend_schema(
-        description="Create a new comment for a given flaw. Beware that freshly created comments "
-        "are not guaranteed to keep their original UUIDs, especially if multiple "
-        "comments are created simultaneously.",
-        request=FlawCommentPostSerializer,
-        parameters=[
-            flaw_id,
-            bz_api_key_param,
-        ],
-    ),
-    list=extend_schema(
-        description="List existing comments for a given flaw. Beware that freshly created comments "
-        "are not guaranteed to keep their original UUIDs, especially if multiple "
-        "comments are created simultaneously.",
-        parameters=[
-            flaw_id,
-            OpenApiParameter(
-                "order",
-                type=int,
-                location=OpenApiParameter.QUERY,
-                description=(
-                    "Retrieve only FlawComment resource with the specified order number. "
-                    "Regular flaw comments are numbered from 1 up."
-                ),
-            ),
-        ],
-    ),
-    retrieve=extend_schema(
-        description="Retrieve a single existing comments for a given flaw. Beware that freshly "
-        "created comments are not guaranteed to keep their original UUIDs, especially "
-        "if multiple comments are created simultaneously.",
-        parameters=[
-            flaw_id,
-            OpenApiParameter(
-                "comment_id",
-                type=str,
-                location=OpenApiParameter.PATH,
-                description=(
-                    "A string representing the internal OSIDB UUID of the FlawComment resource."
-                ),
-            ),
-        ],
-    ),
-)
-class FlawCommentView(
-    RudimentaryUserPathLoggingMixin, SubFlawViewGetMixin, ModelViewSet
-):
-    serializer_class = FlawCommentSerializer
-    filterset_class = FlawCommentFilter
-    http_method_names = get_valid_http_methods(ModelViewSet, excluded=["delete", "put"])
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    lookup_url_kwarg = "comment_id"
-
-    def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        """Create a new comment, ignoring the creator field in the request body."""
-        # Remove creator field from request data if present
-        request.data.pop("creator", None)
-        # Set creator field to current user safely
-        request.data["creator"] = getattr(request.user, "email", "")
-        return super().create(request, *args, **kwargs)
 
 
 @include_exclude_fields_extend_schema_view
@@ -2315,7 +2243,6 @@ class TrackerV1View(TrackerView):
                     "affect",
                     "flawcvss",
                     "affectcvss",
-                    "flawcomment",
                     "flawacknowledgment",
                     "flawreference",
                     "package",
@@ -3090,14 +3017,6 @@ class IncidentRequestView(
         flaw = self.get_flaw()
         serializer = IncidentRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        FlawComment.objects.create(
-            creator=getattr(request.user, "email", ""),
-            is_private=True,
-            text=serializer.validated_data["comment"],
-            flaw=flaw,
-            acl_read=flaw.acl_read,
-            acl_write=flaw.acl_write,
-        )
         flaw.major_incident_state = serializer.validated_data["kind"]
         flaw.save()
         return Response()
