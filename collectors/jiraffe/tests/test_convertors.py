@@ -1,9 +1,11 @@
 import datetime
 import json
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from collectors.jiraffe.constants import JIRA_ARCHIVED_PROJECT
 from collectors.jiraffe.convertors import (
     JiraTaskConvertor,
     JiraTrackerConvertor,
@@ -28,6 +30,64 @@ class TestJiraTrackerConvertor:
     """
 
     tracker_id = "ENTMQ-755"
+
+    @pytest.mark.parametrize(
+        "local_only,reconciled", [(False, False), (True, False), (True, True)]
+    )
+    def test_collection_preserves_archived_local_acls(self, local_only, reconciled):
+        """A newer download must not undo the archived-project unembargo."""
+        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="jboss"))
+        affect = AffectFactory(
+            flaw__embargoed=False,
+            ps_module=stream.ps_module.name,
+            ps_update_stream=stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+        tracker = TrackerFactory(
+            affects=[affect],
+            embargoed=False,
+            type=Tracker.TrackerType.JIRA,
+            ps_update_stream=stream.name,
+            external_system_id="ARCHIVE-123",
+            updated_dt=datetime.datetime(2019, 1, 1, tzinfo=datetime.timezone.utc),
+            meta_attr={JIRA_ARCHIVED_PROJECT: "10000"} if local_only else {},
+        )
+        original_acls = (tracker.acl_read, tracker.acl_write)
+        issue = SimpleNamespace(
+            key=tracker.external_system_id,
+            fields=SimpleNamespace(
+                summary=f"CVE-2020-1234 component [{stream.name}]",
+                customfield_10832=stream.name,
+                labels=[],
+                created="2018-01-01T00:00:00.000+0000",
+                updated="2020-01-01T00:00:00.000+0000",
+                resolutiondate=None,
+                status=SimpleNamespace(name="Closed"),
+                resolution=SimpleNamespace(name="Done"),
+                security=SimpleNamespace(name="Embargoed Security Issue"),
+                issuetype=SimpleNamespace(name="Bug"),
+            ),
+        )
+
+        download = JiraTrackerConvertor(issue).tracker
+        assert download is not None
+        if reconciled:
+            # An explicit sync clears the marker after conversion but before
+            # persistence. Collection must resume importing remote visibility.
+            tracker.meta_attr.pop(JIRA_ARCHIVED_PROJECT)
+            tracker.save(auto_timestamps=False, raise_validation_error=False)
+        download.save()
+
+        tracker.refresh_from_db()
+        assert tracker.status == "Closed"  # Other remote fields still import.
+        preserve_local = local_only and not reconciled
+        assert tracker.is_embargoed is not preserve_local
+        if preserve_local:
+            assert (tracker.acl_read, tracker.acl_write) == original_acls
+            assert tracker.meta_attr[JIRA_ARCHIVED_PROJECT] == "10000"
+        else:
+            assert JIRA_ARCHIVED_PROJECT not in tracker.meta_attr
 
     @pytest.mark.vcr
     def test_convert(self):

@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a Jira task is unembargoed its Security Level is cleared (OSIDB-5858)
 
 ### Fixed
+- Allow local tracker updates, including unembargo, when Jira project is archived (OSIDB-5456)
 - Remove an N+1 query over alerts when serializing the children of a flaw
   (comments, CVSS scores, references, acknowledgments, package versions and
   upstream data) on `GET /flaws` (OSIDB-5680)
