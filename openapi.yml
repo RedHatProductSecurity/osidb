@@ -18990,9 +18990,6 @@ components:
     IncidentRequestRequest:
       type: object
       properties:
-        comment:
-          type: string
-          writeOnly: true
         kind:
           $ref: '#/components/schemas/KindEnum'
       required:

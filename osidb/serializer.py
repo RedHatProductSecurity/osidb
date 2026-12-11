@@ -2936,8 +2936,6 @@ class IntegrationTokenPatchSerializer(serializers.Serializer):
 
 
 class IncidentRequestSerializer(serializers.Serializer):
-    # kept for backward compatibility but no longer stored anywhere
-    comment = serializers.CharField(write_only=True, required=False, allow_blank=True)
     kind = serializers.ChoiceField(choices=Flaw.FlawMajorIncident.request_states())
 
 

@@ -37,8 +37,8 @@ class TestIncidentRequestView:
             embargoed=False,
         )
 
-        # Prepare request data (comment is accepted but no longer stored)
-        request_data = {"kind": request_state, "comment": "some justification"}
+        # Prepare request data
+        request_data = {"kind": request_state}
 
         # Make POST request to incident request endpoint
         response = auth_client().post(
@@ -68,7 +68,6 @@ class TestIncidentRequestView:
         # Prepare request data with invalid state (not in request_states())
         request_data = {
             "kind": Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,  # This is not a valid request state
-            "comment": "This is a valid comment",
         }
 
         # Make POST request to incident request endpoint
@@ -84,38 +83,3 @@ class TestIncidentRequestView:
         # Verify flaw state was not changed
         flaw.refresh_from_db()
         assert flaw.major_incident_state == Flaw.FlawMajorIncident.NOVALUE
-
-    @pytest.mark.parametrize("request_data", [{}, {"comment": ""}])
-    def test_incident_request_comment_optional(
-        self, auth_client, test_api_uri, request_data
-    ):
-        """
-        The justification comment is no longer stored, so a missing or empty
-        comment is accepted and only the state is updated.
-        """
-        # Create a flaw with NOVALUE major incident state
-        flaw = FlawFactory(
-            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
-            embargoed=False,
-        )
-
-        request_data = {
-            "kind": Flaw.FlawMajorIncident.MAJOR_INCIDENT_REQUESTED,
-            **request_data,
-        }
-
-        # Make POST request to incident request endpoint
-        response = auth_client().post(
-            f"{test_api_uri}/flaws/{flaw.uuid}/incident-requests",
-            request_data,
-            format="json",
-        )
-
-        # Assert successful response
-        assert response.status_code == status.HTTP_200_OK
-
-        # Verify flaw state was changed
-        flaw.refresh_from_db()
-        assert (
-            flaw.major_incident_state == Flaw.FlawMajorIncident.MAJOR_INCIDENT_REQUESTED
-        )
