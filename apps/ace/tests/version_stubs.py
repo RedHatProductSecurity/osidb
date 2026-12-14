@@ -9,7 +9,9 @@ by ``apps.ace.tasks``:
 * :class:`ScriptedVersionRangeEvaluator` records what ACE hands to
   ``VersionRangeEvaluator`` — the range expression, the component names,
   the ecosystem and every evaluated result row — and answers with the
-  verdict a test scripted for the row's purl.
+  verdict a test scripted for the row's purl. Verdicts can be keyed per
+  range expression, and the outcome carries the candidates scripted via
+  ``set_candidates``.
 * :func:`scripted_result_version_candidates` and
   :func:`scripted_extract_upstream_version` feed the sibling ``versions``
   list membership path with explicit values.
@@ -35,6 +37,16 @@ from types import SimpleNamespace
 from typing import Any, NoReturn
 
 import pytest
+
+
+def _candidate_from_spec(spec: tuple) -> SimpleNamespace:
+    """Build one candidate from a ``(version, ecosystem[, source])`` spec.
+
+    A two-element spec carries unknown provenance.
+    """
+    version, ecosystem = spec[0], spec[1]
+    source = spec[2] if len(spec) > 2 else ""
+    return SimpleNamespace(version=version, ecosystem=ecosystem, source=source, name="")
 
 
 def _fail_test(message: str) -> NoReturn:
@@ -97,18 +109,32 @@ class ScriptedVersionRangeEvaluator:
         script.evaluators.append(self)
 
     def evaluate(self, result: Any) -> SimpleNamespace:
-        """Answer with the scripted verdict for this result row's purl."""
+        """Answer with the scripted verdict for this result row's purl.
+
+        A verdict scripted without ``range_expr`` answers every expression;
+        one scripted with a ``range_expr`` answers only that exact
+        expression. The outcome also carries the candidates scripted via
+        :meth:`VersionRangeScript.set_candidates` (an empty list when none
+        are scripted).
+        """
         self.evaluated.append(result)
         purl = (getattr(result, "purls", None) or [None])[0]
         try:
-            status, version = script.verdicts[purl]
+            status, version = script.verdicts[(purl, self.range_expr)]
         except KeyError:
-            _fail_test(
-                f"no scripted version-range verdict for result purl {purl!r}: "
-                "script one with ace_enabled.set_verdict(...) or patch "
-                "apps.ace.tasks._osv_version_status"
-            )
-        return SimpleNamespace(status=status, version=version)
+            try:
+                status, version = script.verdicts[(purl, None)]
+            except KeyError:
+                _fail_test(
+                    f"no scripted version-range verdict for result purl {purl!r} "
+                    f"against range {self.range_expr!r}: script one with "
+                    "ace_enabled.set_verdict(...) or patch "
+                    "apps.ace.tasks._osv_version_status"
+                )
+        candidates = [
+            _candidate_from_spec(spec) for spec in script.candidates.get(purl, [])
+        ]
+        return SimpleNamespace(status=status, version=version, candidates=candidates)
 
 
 def scripted_result_version_candidates(
@@ -129,10 +155,7 @@ def scripted_result_version_candidates(
             f"no scripted version candidates for result purl {purl!r}: "
             "script them with ace_enabled.set_candidates(...)"
         )
-    return [
-        SimpleNamespace(version=version, ecosystem=ecosystem, source="stub", name="")
-        for version, ecosystem in specs
-    ]
+    return [_candidate_from_spec(spec) for spec in specs]
 
 
 def scripted_extract_upstream_version(
@@ -160,19 +183,38 @@ class VersionRangeScript:
 
     def __init__(self) -> None:
         self.evaluators: list[ScriptedVersionRangeEvaluator] = []
-        self.verdicts: dict[str, tuple[StubOsvStatus, str | None]] = {}
+        self.verdicts: dict[
+            tuple[str | None, str | None], tuple[StubOsvStatus, str | None]
+        ] = {}
         self.candidate_calls: list[tuple[str | None, str | list[str]]] = []
-        self.candidates: dict[str, list[tuple[str, str]]] = {}
+        self.candidates: dict[str, list[tuple]] = {}
         self.extractions: dict[tuple[str, str], str] = {}
 
     def set_verdict(
-        self, purl: str, status: StubOsvStatus, version: str | None = None
+        self,
+        purl: str,
+        status: StubOsvStatus,
+        version: str | None = None,
+        *,
+        range_expr: str | None = None,
     ) -> None:
-        """Script the range-evaluation verdict of the result row with ``purl``."""
-        self.verdicts[purl] = (status, version)
+        """Script the range-evaluation verdict of the result row with ``purl``.
 
-    def set_candidates(self, purl: str, candidates: list[tuple[str, str]]) -> None:
-        """Script the ``(version, ecosystem)`` candidates of the row with ``purl``."""
+        Without ``range_expr`` the verdict answers every evaluation of the
+        row; with one it answers only that exact expression, e.g.
+        ``range_expr="< 8.22.0"``.
+        """
+        self.verdicts[(purl, range_expr)] = (status, version)
+
+    def set_candidates(
+        self, purl: str, candidates: list[tuple[str, str] | tuple[str, str, str]]
+    ) -> None:
+        """Script the ``(version, ecosystem[, source])`` candidates of the row.
+
+        ``source`` is the candidate's provenance — one of ``"purl"``,
+        ``"dependency"`` or ``"build_nvr"``. A two-element spec carries
+        unknown provenance.
+        """
         self.candidates[purl] = list(candidates)
 
     def set_extraction(self, version: str, ecosystem: str, upstream: str) -> None:
