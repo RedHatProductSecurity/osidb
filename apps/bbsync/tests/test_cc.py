@@ -3,7 +3,6 @@ import json
 import pytest
 
 from apps.bbsync.constants import RHSCL_BTS_KEY, USER_BLACKLIST
-from apps.bbsync.tests.factories import BugzillaComponentFactory, BugzillaProductFactory
 from osidb.cc import (
     BugzillaAffectCCBuilder,
     BugzillaFlawCCBuilder,
@@ -716,44 +715,6 @@ class TestAffectCCBuilder:
             affectedness=Affect.AffectAffectedness.AFFECTED,
             resolution=Affect.AffectResolution.DELEGATED,
             ps_component="brick",
-        )
-
-        cc_builder = BugzillaFlawCCBuilder(flaw, [])
-        add_cc, remove_cc = cc_builder.content
-        assert add_cc == expected_cc
-        assert not remove_cc
-
-    @pytest.mark.parametrize(
-        "default_cc,expected_cc",
-        [
-            ([], ["me@redhat.com"]),
-            (["you@redhat.com"], ["me@redhat.com", "you@redhat.com"]),
-        ],
-    )
-    def test_bugzilla_cc(self, default_cc, expected_cc):
-        """
-        test that CCs based on Bugzilla product and component are correctly added
-        """
-        flaw = FlawFactory(embargoed=False)
-        bz_product = BugzillaProductFactory()
-        ps_module = PsModuleFactory(
-            bts_name="bugzilla",
-            bts_key=bz_product.name,
-            component_cc={},
-            default_cc=[],
-        )
-        ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
-        affect = AffectFactory(
-            flaw=flaw,
-            ps_update_stream=ps_update_stream.name,
-            affectedness=Affect.AffectAffectedness.AFFECTED,
-            resolution=Affect.AffectResolution.DELEGATED,
-        )
-        BugzillaComponentFactory(
-            name=affect.ps_component,
-            default_cc=default_cc,
-            default_owner="me@redhat.com",
-            product=bz_product,
         )
 
         cc_builder = BugzillaFlawCCBuilder(flaw, [])

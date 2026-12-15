@@ -70,7 +70,6 @@ from apps.trackers.exceptions import BTSException
 from collectors.jiraffe.constants import HTTPS_PROXY, JIRA_SERVER
 from osidb.helpers import (
     bypass_rls,
-    get_bugzilla_api_key,
     get_flaw_or_404,
     require_flaw_write_or_404,
 )
@@ -99,7 +98,6 @@ from osidb.models.audit_history import (
 from osidb.models.audit_history import (
     pgh_diff as build_pgh_diff,
 )
-from osidb.models.flaw.comment import FlawComment
 from osidb.models.flaw.cvss import FlawCVSS
 from osidb.sync_manager import SyncManager
 
@@ -111,7 +109,6 @@ from .filters import (
     AffectV1Filter,
     AlertFilter,
     FlawAcknowledgmentFilter,
-    FlawCommentFilter,
     FlawCVSSFilter,
     FlawFilter,
     FlawPackageVersionFilter,
@@ -143,8 +140,6 @@ from .serializer import (
     FlawAcknowledgmentSerializer,
     FlawCollaboratorPostSerializer,
     FlawCollaboratorSerializer,
-    FlawCommentPostSerializer,
-    FlawCommentSerializer,
     FlawCVSSPostSerializer,
     FlawCVSSPutSerializer,
     FlawCVSSSerializer,
@@ -873,7 +868,6 @@ class FlawIntrospectionView(RudimentaryUserPathLoggingMixin, APIView):
 @include_meta_attr_extend_schema_view
 @include_exclude_fields_extend_schema_view
 @include_history_extend_schema_view
-@bz_api_key_extend_schema_view
 @jira_api_key_extend_schema_view
 @extend_schema_view(
     list=extend_schema(
@@ -948,8 +942,6 @@ class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
     _BASE_PREFETCH_RELATED = (
         "acknowledgments",
         "acknowledgments__alerts",
-        "comments",
-        "comments__alerts",
         "cvss_scores",
         "cvss_scores__alerts",
         "package_versions",
@@ -977,7 +969,6 @@ class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
 
     _PREFETCH_RELATED_BY_FIELD = {
         "acknowledgments": ("acknowledgments", "acknowledgments__alerts"),
-        "comments": ("comments", "comments__alerts"),
         "cvss_scores": ("cvss_scores", "cvss_scores__alerts"),
         "package_versions": ("package_versions", "package_versions__alerts"),
         "references": ("references", "references__alerts"),
@@ -1103,7 +1094,6 @@ class FlawV1View(FlawView):
     queryset = Flaw.objects.prefetch_related(
         "acknowledgments",
         "alerts",
-        "comments",
         "cvss_scores",
         "package_versions",
         "references",
@@ -1118,17 +1108,15 @@ class SubFlawViewDestroyMixin:
         responses={
             200: {},
         },
-        parameters=[bz_api_key_param],
     )
     def destroy(self, request, *args, **kwargs):
         """
         Destroy the instance and proxy the delete to Bugzilla
         """
-        bz_api_key = get_bugzilla_api_key(request)
         instance = self.get_object()
         flaw = instance.flaw
         instance.delete()
-        flaw.save(bz_api_key=bz_api_key)
+        flaw.save(bbsync=True)
         return Response(status=HTTP_200_OK)
 
 
@@ -1190,11 +1178,9 @@ class SubFlawWriteACLMixin:
 @extend_schema_view(
     create=extend_schema(
         request=FlawAcknowledgmentPostSerializer,
-        parameters=[bz_api_key_param],
     ),
     update=extend_schema(
         request=FlawAcknowledgmentPutSerializer,
-        parameters=[bz_api_key_param],
     ),
 )
 class FlawAcknowledgmentView(
@@ -1213,11 +1199,9 @@ class FlawAcknowledgmentView(
 @extend_schema_view(
     create=extend_schema(
         request=FlawReferencePostSerializer,
-        parameters=[bz_api_key_param],
     ),
     update=extend_schema(
         request=FlawReferencePutSerializer,
-        parameters=[bz_api_key_param],
     ),
 )
 class FlawReferenceView(
@@ -1236,11 +1220,9 @@ class FlawReferenceView(
 @extend_schema_view(
     create=extend_schema(
         request=FlawCVSSPostSerializer,
-        parameters=[bz_api_key_param],
     ),
     update=extend_schema(
         request=FlawCVSSPutSerializer,
-        parameters=[bz_api_key_param],
     ),
 )
 class FlawCVSSView(
@@ -1269,7 +1251,6 @@ class FlawCVSSView(
         responses={
             200: {},
         },
-        parameters=[bz_api_key_param],
     )
     def destroy(self, request, *args, **kwargs):
         cvss: FlawCVSS = self.get_object()
@@ -1285,9 +1266,6 @@ class FlawCVSSView(
     ),
     update=extend_schema(
         request=FlawCVSSV2PutSerializer,
-    ),
-    destroy=extend_schema(
-        parameters=[bz_api_key_param],
     ),
 )
 class FlawCVSSV2View(
@@ -1453,76 +1431,10 @@ def integration_tokens(request: Request) -> Response:
 @include_exclude_fields_extend_schema_view
 @extend_schema_view(
     create=extend_schema(
-        description="Create a new comment for a given flaw. Beware that freshly created comments "
-        "are not guaranteed to keep their original UUIDs, especially if multiple "
-        "comments are created simultaneously.",
-        request=FlawCommentPostSerializer,
-        parameters=[
-            flaw_id,
-            bz_api_key_param,
-        ],
-    ),
-    list=extend_schema(
-        description="List existing comments for a given flaw. Beware that freshly created comments "
-        "are not guaranteed to keep their original UUIDs, especially if multiple "
-        "comments are created simultaneously.",
-        parameters=[
-            flaw_id,
-            OpenApiParameter(
-                "order",
-                type=int,
-                location=OpenApiParameter.QUERY,
-                description=(
-                    "Retrieve only FlawComment resource with the specified order number. "
-                    "Regular flaw comments are numbered from 1 up."
-                ),
-            ),
-        ],
-    ),
-    retrieve=extend_schema(
-        description="Retrieve a single existing comments for a given flaw. Beware that freshly "
-        "created comments are not guaranteed to keep their original UUIDs, especially "
-        "if multiple comments are created simultaneously.",
-        parameters=[
-            flaw_id,
-            OpenApiParameter(
-                "comment_id",
-                type=str,
-                location=OpenApiParameter.PATH,
-                description=(
-                    "A string representing the internal OSIDB UUID of the FlawComment resource."
-                ),
-            ),
-        ],
-    ),
-)
-class FlawCommentView(
-    RudimentaryUserPathLoggingMixin, SubFlawViewGetMixin, ModelViewSet
-):
-    serializer_class = FlawCommentSerializer
-    filterset_class = FlawCommentFilter
-    http_method_names = get_valid_http_methods(ModelViewSet, excluded=["delete", "put"])
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    lookup_url_kwarg = "comment_id"
-
-    def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        """Create a new comment, ignoring the creator field in the request body."""
-        # Remove creator field from request data if present
-        request.data.pop("creator", None)
-        # Set creator field to current user safely
-        request.data["creator"] = getattr(request.user, "email", "")
-        return super().create(request, *args, **kwargs)
-
-
-@include_exclude_fields_extend_schema_view
-@extend_schema_view(
-    create=extend_schema(
         request=FlawPackageVersionPostSerializer,
-        parameters=[bz_api_key_param],
     ),
     update=extend_schema(
         request=FlawPackageVersionPutSerializer,
-        parameters=[bz_api_key_param],
     ),
 )
 class FlawPackageVersionView(
@@ -1658,7 +1570,6 @@ def _run_post_save_effects_for_bulk(created_affects, flaw):
 @include_meta_attr_extend_schema_view
 @include_exclude_fields_extend_schema_view
 @include_history_extend_schema_view
-@bz_api_key_extend_schema_view
 @jira_api_key_extend_schema_view
 @extend_schema_view(
     create=extend_schema(
@@ -1710,7 +1621,7 @@ class AffectView(
     @extend_schema(
         request=AffectBulkPutSerializer(many=True),
         responses=AffectBulkPostPutResponseSerializer,
-        parameters=[bz_api_key_param, jira_api_key_param],
+        parameters=[jira_api_key_param],
     )
     @action(methods=["PUT"], detail=False, url_path="bulk")
     def bulk_put(self, request, *args, **kwargs):
@@ -1718,7 +1629,6 @@ class AffectView(
         Bulk update endpoint. Expects a list of dict Affect objects.
         """
 
-        bz_api_key = get_bugzilla_api_key(request)
         # TODO sometime: Some of these actions probably belong to another layer, perhaps serializer.
 
         queryset = self.filter_queryset(self.get_queryset())
@@ -1914,7 +1824,7 @@ class AffectView(
                             },
                         }
                     )
-            flaw.save(bz_api_key=bz_api_key)
+            flaw.save(bbsync=True)
 
         updated = {
             str(a.uuid): a
@@ -1936,7 +1846,6 @@ class AffectView(
     @extend_schema(
         request=AffectPostSerializer(many=True),
         responses=AffectBulkPostPutResponseSerializer,
-        parameters=[bz_api_key_param],
     )
     @bulk_put.mapping.post
     def bulk_post(self, request, *args, **kwargs):
@@ -1946,8 +1855,6 @@ class AffectView(
         Valid affects are created via bulk_create; invalid or duplicate
         entries are skipped and reported in the ``failed`` list.
         """
-        bz_api_key = get_bugzilla_api_key(request)
-
         # --- Pre-scan: collect flaw UUIDs and enforce constraints ---
         flaw_uuids = set()
 
@@ -2070,7 +1977,7 @@ class AffectView(
 
         # --- Phase 4: post-save effects ---
         _run_post_save_effects_for_bulk(created, flaw)
-        flaw.save(bz_api_key=bz_api_key)
+        flaw.save(bbsync=True)
 
         ret = self.get_serializer(created, many=True).data
         return Response({"results": ret, "failed": errors})
@@ -2083,15 +1990,12 @@ class AffectView(
         # Ignored because of https://github.com/tfranzel/drf-spectacular/issues/379
         # and https://swagger.io/docs/specification/describing-request-body/#:~:text=GET%2C-,DELETE,-and%20HEAD%20are
         request={"type": "array", "items": {"type": "string"}},
-        parameters=[bz_api_key_param],
     )
     @bulk_put.mapping.delete
     def bulk_delete(self, request, *args, **kwargs):
         """
         Bulk delete endpoint. Expects a list of Affect uuids.
         """
-
-        bz_api_key = get_bugzilla_api_key(request)
 
         flaws = set()
         uuids = set()
@@ -2129,7 +2033,7 @@ class AffectView(
             with affect_obj.defer_flaw_save():
                 affect_obj.delete()
         flaw = Flaw.objects.get(uuid=next(iter(flaws)))
-        flaw.save(bz_api_key=bz_api_key)
+        flaw.save(bbsync=True)
 
         return Response(status=HTTP_200_OK)
 
@@ -2149,11 +2053,9 @@ class AffectV1View(BulkHistoryMixin, ReadOnlyModelViewSet):
 @extend_schema_view(
     create=extend_schema(
         request=AffectCVSSPostSerializer,
-        parameters=[bz_api_key_param],
     ),
     update=extend_schema(
         request=AffectCVSSPutSerializer,
-        parameters=[bz_api_key_param],
     ),
 )
 class AffectCVSSView(RudimentaryUserPathLoggingMixin, ReadOnlyModelViewSet):
@@ -2201,9 +2103,6 @@ class AffectCVSSView(RudimentaryUserPathLoggingMixin, ReadOnlyModelViewSet):
     ),
     update=extend_schema(
         request=AffectCVSSV2PutSerializer,
-    ),
-    destroy=extend_schema(
-        parameters=[bz_api_key_param],
     ),
 )
 class AffectCVSSV2View(RudimentaryUserPathLoggingMixin, ModelViewSet):
@@ -2315,7 +2214,6 @@ class TrackerV1View(TrackerView):
                     "affect",
                     "flawcvss",
                     "affectcvss",
-                    "flawcomment",
                     "flawacknowledgment",
                     "flawreference",
                     "package",
@@ -3090,14 +2988,6 @@ class IncidentRequestView(
         flaw = self.get_flaw()
         serializer = IncidentRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        FlawComment.objects.create(
-            creator=getattr(request.user, "email", ""),
-            is_private=True,
-            text=serializer.validated_data["comment"],
-            flaw=flaw,
-            acl_read=flaw.acl_read,
-            acl_write=flaw.acl_write,
-        )
         flaw.major_incident_state = serializer.validated_data["kind"]
         flaw.save()
         return Response()

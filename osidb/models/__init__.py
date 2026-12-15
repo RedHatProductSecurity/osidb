@@ -22,7 +22,6 @@ __all__ = (
     "CVEIDField",
     "Flaw",
     "FlawAcknowledgment",
-    "FlawComment",
     "FlawCVSS",
     "FlawLabel",
     "FlawReference",
@@ -48,7 +47,6 @@ __all__ = (
 
 from .affect import Affect, AffectCVSS, AffectV1, NotAffectedJustification
 from .flaw.acknowledgment import FlawAcknowledgment
-from .flaw.comment import FlawComment
 from .flaw.cvss import FlawCVSS
 from .flaw.flaw import Flaw
 from .flaw.label import (

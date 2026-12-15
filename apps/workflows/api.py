@@ -64,14 +64,6 @@ jira_api_key_header = OpenApiParameter(
 )
 
 
-bz_api_key_header = OpenApiParameter(
-    name="Bugzilla-Api-Key",
-    type=str,
-    location=OpenApiParameter.HEADER,
-    description="User generated api key for Bugzilla authentication.",
-)
-
-
 class index(RudimentaryUserPathLoggingMixin, APIView):
     """index API endpoint"""
 
@@ -137,7 +129,7 @@ class PromoteWorkflow(
 ):
     """workflow promote API endpoint (DEPRECATED - NO-OP)"""
 
-    @extend_schema(parameters=[jira_api_key_header, bz_api_key_header], deprecated=True)
+    @extend_schema(parameters=[jira_api_key_header], deprecated=True)
     def post(self, request, flaw_id):
         """
         workflow promotion API endpoint
@@ -164,7 +156,7 @@ class PromoteWorkflow(
 class RevertWorkflow(DeprecatedWorkflowMixin, RudimentaryUserPathLoggingMixin, APIView):
     """workflow revert API endpoint (DEPRECATED - NO-OP)"""
 
-    @extend_schema(parameters=[jira_api_key_header, bz_api_key_header], deprecated=True)
+    @extend_schema(parameters=[jira_api_key_header], deprecated=True)
     def post(self, request, flaw_id):
         """
         Workflow revert API endpoint.
@@ -192,7 +184,7 @@ class RevertWorkflow(DeprecatedWorkflowMixin, RudimentaryUserPathLoggingMixin, A
 class ResetWorkflow(DeprecatedWorkflowMixin, RudimentaryUserPathLoggingMixin, APIView):
     """workflow reset API endpoint (DEPRECATED - NO-OP)"""
 
-    @extend_schema(parameters=[jira_api_key_header, bz_api_key_header], deprecated=True)
+    @extend_schema(parameters=[jira_api_key_header], deprecated=True)
     def post(self, request, flaw_id):
         """
         Workflow reset API endpoint.
@@ -220,7 +212,7 @@ class ResetWorkflow(DeprecatedWorkflowMixin, RudimentaryUserPathLoggingMixin, AP
 class RejectWorkflow(DeprecatedWorkflowMixin, RudimentaryUserPathLoggingMixin, APIView):
     """workflow reject API endpoint (DEPRECATED - NO-OP)"""
 
-    @extend_schema(parameters=[jira_api_key_header, bz_api_key_header], deprecated=True)
+    @extend_schema(parameters=[jira_api_key_header], deprecated=True)
     def post(self, request, flaw_id):
         """
         workflow rejection API endpoint

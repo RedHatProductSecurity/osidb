@@ -10,7 +10,6 @@ from osidb.tests.factories import (
     AffectCVSSFactory,
     AffectFactory,
     FlawAcknowledgmentFactory,
-    FlawCommentFactory,
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
@@ -648,7 +647,6 @@ ALERT_CATEGORIES = (
     "flaw",
     "affect",
     "affect_cvss",
-    "comment",
     "flaw_cvss",
     "reference",
     "acknowledgment",
@@ -710,7 +708,6 @@ class TestFlawListAlertsNPlusOne:
                 ),
             )
             add_alert("affect_cvss", AffectCVSSFactory(affect=affect))
-            add_alert("comment", FlawCommentFactory(flaw=flaw))
             add_alert("flaw_cvss", FlawCVSSFactory(flaw=flaw))
             add_alert("reference", FlawReferenceFactory(flaw=flaw))
             add_alert("acknowledgment", FlawAcknowledgmentFactory(flaw=flaw))
@@ -749,7 +746,7 @@ class TestFlawListAlertsNPlusOne:
             # alerts. The affects path is covered by the two variants above,
             # which go through the view's prefetches.
             (
-                "include_fields=uuid,comments,cvss_scores,references,"
+                "include_fields=uuid,cvss_scores,references,"
                 "acknowledgments,package_versions,upstream_data",
                 categories_except("flaw", "affect", "affect_cvss"),
             ),

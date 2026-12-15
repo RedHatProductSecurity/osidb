@@ -2,21 +2,17 @@ from datetime import datetime, timezone
 
 import pytest
 
-from apps.bbsync.models import BugzillaComponent, BugzillaProduct
 from collectors.bzimport.collectors import (
     BugzillaQuerier,
     BZTrackerDownloadManager,
-    MetadataCollector,
 )
 from collectors.bzimport.constants import BZ_DT_FMT
-from osidb.models import Affect, Flaw, FlawComment, Package, Tracker
+from osidb.models import Affect, Flaw, Package, Tracker
 from osidb.tests.factories import (
     AffectFactory,
-    FlawCommentFactory,
     FlawFactory,
     PackageFactory,
     PsModuleFactory,
-    PsProductFactory,
     PsUpdateStreamFactory,
     TrackerFactory,
 )
@@ -30,13 +26,11 @@ class TestBugzillaQuerier:
         flaw2 = FlawFactory(title="testing: flaw", embargoed=False, bz_id=123)
         AffectFactory(flaw=flaw2)
         PackageFactory(flaw=flaw2)
-        FlawCommentFactory(flaw=flaw2)
 
         flaw1 = Flaw.objects.filter(bz_id=321).first()
         flaw2 = Flaw.objects.filter(bz_id=123).first()
         affect = Affect.objects.first()
         package_version = Package.objects.first()
-        comment = FlawComment.objects.first()
 
         assert flaw1 is not None
         assert flaw2 is not None
@@ -44,8 +38,6 @@ class TestBugzillaQuerier:
         assert affect.flaw == flaw2
         assert package_version is not None
         assert package_version.flaw == flaw2
-        assert comment is not None
-        assert comment.flaw == flaw2
 
         bugs = [
             ("321", None, flaw1.title),
@@ -59,13 +51,11 @@ class TestBugzillaQuerier:
         flaw2 = Flaw.objects.filter(bz_id=123).first()
         affect = Affect.objects.first()
         package_version = Package.objects.first()
-        comment = FlawComment.objects.first()
 
         assert flaw1 is not None
         assert flaw2 is None
         assert affect is None
         assert package_version is None
-        assert comment is None
 
 
 class TestBugzillaTrackerCollector:
@@ -275,57 +265,3 @@ class TestBugzillaTrackerCollector:
         assert tracker.affects.count() == 2
         assert affect1 in list(tracker.affects.all())
         assert affect2 in list(tracker.affects.all())
-
-
-class TestMetadataCollector:
-    @pytest.mark.vcr
-    def test_collect(self):
-        ps_product = PsProductFactory(business_unit="Cloud Platform")
-        PsModuleFactory(
-            ps_product=ps_product,
-            bts_name="bugzilla",
-            bts_key="Container Native Virtualization (CNV)",
-        )
-
-        mc = MetadataCollector()
-        mc.collect()
-
-        assert BugzillaProduct.objects.count() == 1
-        bz_product = BugzillaProduct.objects.first()
-        assert bz_product.name == "Container Native Virtualization (CNV)"
-        assert (
-            BugzillaProduct.objects.first().name
-            == "Container Native Virtualization (CNV)"
-        )
-        assert BugzillaComponent.objects.count() == 18
-        assert all(
-            c for c in BugzillaComponent.objects.all() if c.product == bz_product
-        )
-        assert {c.name for c in BugzillaComponent.objects.all()} == {
-            "Build",
-            "Design",
-            "Documentation",
-            "Entitlements",
-            "Guest Support",
-            "Infrastructure",
-            "Installation",
-            "Logging",
-            "Metrics",
-            "Networking",
-            "Providers",
-            "Release",
-            "RFE",
-            "SSP",
-            "Storage",
-            "User Experience",
-            "V2V",
-            "Virtualization",
-        }
-        # pick one component and check details
-        assert (
-            BugzillaComponent.objects.get(name="Installation").default_owner
-            == "stirabos@redhat.com"
-        )
-        assert BugzillaComponent.objects.get(name="Installation").default_cc == [
-            "stirabos@redhat.com"
-        ]

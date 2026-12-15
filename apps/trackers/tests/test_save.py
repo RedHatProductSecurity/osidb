@@ -260,10 +260,13 @@ class TestTrackerModelSave:
         """
         test the Bugzilla tracker backend save
         """
-        ps_module = PsModuleFactory(bts_name="bugzilla")
+        ps_module = PsModuleFactory(
+            bts_name="bugzilla", ps_product__business_unit="Community"
+        )
         ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
 
         affect = AffectFactory(
+            flaw__embargoed=False,
             affectedness=Affect.AffectAffectedness.AFFECTED,
             resolution=Affect.AffectResolution.DELEGATED,
             ps_update_stream=ps_update_stream.name,
@@ -272,14 +275,14 @@ class TestTrackerModelSave:
 
         tracker = TrackerFactory(
             affects=[affect],
-            embargoed=affect.flaw.embargoed,
+            embargoed=False,
             ps_update_stream=ps_update_stream.name,
             type=Tracker.TrackerType.BUGZILLA,
         )
 
         with (
             patch.object(
-                BugzillaSaver, "save", return_value=tracker
+                TrackerBugzillaSaver, "save", return_value=tracker
             ) as bugzilla_save_mock,
             patch.object(
                 BugzillaTrackerCollector, "sync_tracker"

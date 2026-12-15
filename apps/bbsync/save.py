@@ -1,14 +1,9 @@
-from datetime import datetime
-
 import requests
-from django.utils.timezone import make_aware
 
 from collectors.bzimport.collectors import BugzillaQuerier
-from osidb.constants import DATETIME_FMT
 from osidb.exceptions import DataInconsistencyException
 from osidb.models import Flaw
 
-from .constants import SYNC_FLAWS_TO_BZ_ASYNCHRONOUSLY
 from .exceptions import UnsaveableFlawError
 from .query import FlawBugzillaQueryBuilder
 
@@ -63,8 +58,8 @@ class BugzillaSaver(BugzillaQuerier):
         response = self.bz_conn.createbug(bugzilla_query_builder.query)
         self.instance.bz_id = int(response.id)
         if isinstance(self.instance, Flaw):
-            # update the meta_attr according to the changes
-            # since in the async mode we do not fetch them
+            # flaws are not fetched back from Bugzilla, so update the
+            # bz_id and meta_attr locally according to the changes
             self.model.objects.filter(uuid=self.instance.uuid).update(
                 bz_id=self.instance.bz_id,
                 meta_attr=bugzilla_query_builder.meta_attr,
@@ -73,97 +68,41 @@ class BugzillaSaver(BugzillaQuerier):
 
     def update(self):
         """
-        update a bug underlying the model instance in Bugilla
+        update a bug underlying the model instance in Bugzilla
+
+        only flaws are updated in Bugzilla - Bugzilla trackers are create-only
+        (see TrackerBugzillaSaver)
         """
-        # switch of sync/async processing of flaws
-        if not isinstance(self.instance, Flaw) or not SYNC_FLAWS_TO_BZ_ASYNCHRONOUSLY:
-            try:
-                bugzilla_query_builder = self.query_builder(self.instance)
-                self.check_collisions()  # check for collisions right before the update
-            except DataInconsistencyException:
-                if not isinstance(self.instance, Flaw):
-                    raise
+        bugzilla_query_builder = self.query_builder(self.instance)
 
-                # resync from the DB and repeat the query building
-                self.instance.meta_attr = Flaw.objects.get(
-                    pk=self.instance.pk
-                ).meta_attr  # update metadata after refresh
-                bugzilla_query_builder = self.query_builder(self.instance)
-                self.check_collisions()  # if still colliding then something is very wrong
-
-            try:
-                self.bz_conn.update_bugs(
-                    [self.instance.bz_id], bugzilla_query_builder.query
-                )
-            except requests.exceptions.HTTPError as e:
-                # this is a heuristic at best, we know that the data we submit to
-                # bugzilla has already been validated and are pretty sure that the
-                # error is not due to the request being malformed, but it could be.
-                # bugzilla returns a 400 error on concurrent updates even though
-                # this is not the client's fault, and the HTTPError bubbled up
-                # by requests / python-bugzilla doesn't contain the response
-                # embedded into it, so all we can do is a string comparison.
-                if "400" in str(e):
-                    raise DataInconsistencyException(
-                        "Failed to write back to Bugzilla, this is likely due to a "
-                        "concurrent update which Bugzilla does not support, "
-                        "try again later."
-                    ) from e
-
-                # reraise otherwise
-                raise e
-            return self.instance
-        else:
-            bugzilla_query_builder = self.query_builder(self.instance)
+        try:
             self.bz_conn.update_bugs(
                 [self.instance.bz_id], bugzilla_query_builder.query
             )
-            # update the meta_attr according to the changes
-            # since in the async mode we do not fetch them
-            self.model.objects.filter(uuid=self.instance.uuid).update(
-                meta_attr=bugzilla_query_builder.meta_attr
-            )
-            return self.instance
+        except requests.exceptions.HTTPError as e:
+            # this is a heuristic at best, we know that the data we submit to
+            # bugzilla has already been validated and are pretty sure that the
+            # error is not due to the request being malformed, but it could be.
+            # bugzilla returns a 400 error on concurrent updates even though
+            # this is not the client's fault, and the HTTPError bubbled up
+            # by requests / python-bugzilla doesn't contain the response
+            # embedded into it, so all we can do is a string comparison.
+            if "400" in str(e):
+                raise DataInconsistencyException(
+                    "Failed to write back to Bugzilla, this is likely due to a "
+                    "concurrent update which Bugzilla does not support, "
+                    "try again later."
+                ) from e
 
-    def check_collisions(self):
-        """
-        one last preventative check that Bugzilla last_change_time
-        really corresponds to the stored one so there was no collision
-        """
-        if self.actual_last_change != self.stored_last_change:
-            raise DataInconsistencyException(
-                "Save operation based on an outdated model instance: "
-                f"Bugzilla last change time {self.actual_last_change} "
-                f"differs from OSIDB {self.stored_last_change}. "
-                "You need to wait a minute for the data refresh."
-            )
+            # reraise otherwise
+            raise e
 
-    @property
-    def actual_last_change(self):
-        """
-        retrieve the actual last change timestamp from Bugzilla
-        """
-        return make_aware(
-            datetime.strptime(
-                self.get_bug_data(
-                    self.instance.bz_id, include_fields=["last_change_time"]
-                )["last_change_time"],
-                DATETIME_FMT,
-            )
+        # flaws are not fetched back from Bugzilla, so update the
+        # meta_attr locally according to the changes
+        self.model.objects.filter(uuid=self.instance.uuid).update(
+            meta_attr=bugzilla_query_builder.meta_attr
         )
-
-    @property
-    def stored_last_change(self):
-        """
-        retrieve the stored last change timestamp from DB
-        """
-        last_change_time = (
-            self.instance.meta_attr["last_change_time"]
-            if "last_change_time" in self.instance.meta_attr
-            else self.instance.meta_attr["updated_dt"]
-        )
-        # let us support multiple date formats
-        return datetime.fromisoformat(last_change_time.replace("Z", "+00:00"))
+        return self.instance
 
 
 class FlawBugzillaSaver(BugzillaSaver):

@@ -64,7 +64,7 @@ class Package(AlertMixin, ACLMixin, BugzillaSyncMixin, TrackingMixin):
 
     objects = PackageManager.from_queryset(CustomQuerySetUpdatedDt)()
 
-    def bzsync(self, *args, bz_api_key, **kwargs):
+    def bzsync(self, *args, **kwargs):
         """
         Bugzilla sync of the Package instance and linked PackageVer instances.
         """

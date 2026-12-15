@@ -281,21 +281,6 @@ def enable_bz_sync(monkeypatch) -> None:
 
 
 @pytest.fixture
-def enable_bz_async_sync(enable_bz_sync, monkeypatch) -> None:
-    """
-    enable asynchronous synchronization of flaws to Bugzilla
-    enable the sync of trackers to Bugzilla
-    """
-    import apps.bbsync.constants as bbsync_constants
-    import apps.bbsync.save as bz_save
-    import osidb.models.flaw.flaw as flaw_module
-
-    monkeypatch.setattr(bbsync_constants, "SYNC_FLAWS_TO_BZ_ASYNCHRONOUSLY", True)
-    monkeypatch.setattr(bz_save, "SYNC_FLAWS_TO_BZ_ASYNCHRONOUSLY", True)
-    monkeypatch.setattr(flaw_module, "SYNC_FLAWS_TO_BZ_ASYNCHRONOUSLY", True)
-
-
-@pytest.fixture
 def enable_bz_tracker_sync(monkeypatch) -> None:
     """
     enable the sync of trackers to Bugzilla

@@ -17,7 +17,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from apps.ace.constants import CHROMIUM_NAMES
 from apps.bbsync.constants import RHSCL_BTS_KEY
 from apps.bbsync.mixins import BugzillaSyncMixin
-from apps.bbsync.models import BugzillaComponent
 from apps.exploits.mixins import AffectExploitExtensionMixin
 from apps.exploits.query_sets import AffectQuerySetExploitExtension
 from collectors.component_mapping.models import PackageScope
@@ -697,66 +696,6 @@ class Affect(
         if not PsUpdateStream.objects.filter(name=self.ps_update_stream).exists():
             raise ValidationError(
                 f"{self.ps_update_stream} is not a valid ps_update_stream."
-            )
-
-    @validator
-    def _validate_unknown_component(self, **kwargs):
-        """
-        Alerts that a flaw affects a component not tracked in Bugzilla.
-        Alternatively, the PSComponent should have an override set in Product Definitions.
-        The used PSComponent is either misspelled or the override is missing.
-        """
-        from osidb.cc import BugzillaAffectCCBuilder, RHSCLBugzillaAffectCCBuilder
-
-        if not self.ps_component:
-            return
-
-        ps_module = PsModule.objects.filter(name=self.ps_module).first()
-        if not ps_module:
-            # unknown PSModule; should be checked in other function
-            return
-
-        if ps_module.default_component:
-            # PSModule has a default component set; assume all as valid
-            return
-
-        if self.is_rhscl:
-            cc_affect = RHSCLBugzillaAffectCCBuilder(
-                affect=self, embargoed=self.is_embargoed
-            )
-            _, component = cc_affect.collection_component()
-        else:
-            cc_affect = BugzillaAffectCCBuilder(
-                affect=self, embargoed=self.is_embargoed
-            )
-            component = cc_affect.ps2bz_component()
-
-        if not cc_affect.is_bugzilla:
-            # only Bugzilla BTS is supported
-            return
-
-        if ps_module.component_overrides and component in ps_module.component_overrides:
-            # PSComponent is being overridden for BTS; assume its correct
-            return
-
-        if not BugzillaComponent.objects.filter(name=component).exists():
-            # Components for BTS key does not exist; maybe cache is not populated yet.
-            # Instead of raising warning for all flaw bugs when metadata are not
-            # cache, we will stay quiet.
-            return
-
-        bts_component = BugzillaComponent.objects.filter(
-            name=component, product__name=ps_module.bts_key
-        )
-        if not bts_component.exists():
-            alert_text = (
-                f'Component "{component}" for {self.ps_module} did not match BTS component '
-                f"(in {ps_module.bts_name}) nor component from Product Definitions"
-            )
-            self.alert(
-                "flaw_affects_unknown_component",
-                alert_text,
-                **kwargs,
             )
 
     @validator

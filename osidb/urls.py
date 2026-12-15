@@ -22,7 +22,6 @@ from .api_views import (
     AlertView,
     AuditView,
     FlawAcknowledgmentView,
-    FlawCommentView,
     FlawCVSSV2View,
     FlawCVSSView,
     FlawIntrospectionView,
@@ -54,9 +53,6 @@ router.register(
     r"flaws/(?P<flaw_id>[^/.]+)/acknowledgments",
     FlawAcknowledgmentView,
     basename="flawacknowledgments",
-)
-router.register(
-    r"flaws/(?P<flaw_id>[^/.]+)/comments", FlawCommentView, basename="flawcomments"
 )
 router.register(
     r"flaws/(?P<flaw_id>[^/.]+)/cvss_scores", FlawCVSSView, basename="flawcvss"

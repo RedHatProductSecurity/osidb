@@ -33,7 +33,7 @@ def enable_db_access_for_all_tests(db) -> None:
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_sync(enable_jira_task_sync, enable_bz_async_sync) -> None:
+def auto_enable_sync(enable_jira_task_sync, enable_bz_sync) -> None:
     pass
 
 

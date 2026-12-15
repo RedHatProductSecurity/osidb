@@ -41,7 +41,6 @@ from osidb.models import (
     AffectV1,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawReference,
     FlawSource,
@@ -1995,16 +1994,6 @@ class FlawAcknowledgmentFilter(
             + LT_GT_LOOKUP_EXPRS
             + LTE_GTE_LOOKUP_EXPRS
             + DATE_LOOKUP_EXPRS,
-        }
-
-
-class FlawCommentFilter(InFilterSet, IncludeFieldsFilterSet, ExcludeFieldsFilterSet):
-    class Meta:
-        model = FlawComment
-        fields = {
-            "uuid": ["exact"],
-            "external_system_id": ["exact"],
-            "creator": ["exact"],
         }
 
 

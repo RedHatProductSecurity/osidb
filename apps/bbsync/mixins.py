@@ -19,12 +19,15 @@ class BugzillaSyncMixin(models.Model):
     class Meta:
         abstract = True
 
-    def save(self, *args, bz_api_key=None, force_synchronous_sync=False, **kwargs):
+    def save(self, *args, bbsync=False, **kwargs):
         """
         save the model and sync it to Bugzilla
 
-        when no Bugzilla API key is provided it is considered to be a call
-        done by a collector or test and thus we perform just regular save
+        the sync is performed only when explicitly requested by the caller
+        via the bbsync flag - this is how the write API endpoints signal a
+        user-initiated change; collectors, signals and management commands
+        save without the flag and thus perform just a regular save without
+        syncing back to Bugzilla (which would echo the imported data)
 
         Bugzilla sync is also conditional based on environment variable
         """
@@ -33,15 +36,14 @@ class BugzillaSyncMixin(models.Model):
 
         # check BBSync conditions are met
         # and eventually perform the sync
-        if SYNC_TO_BZ and bz_api_key is not None:
+        if SYNC_TO_BZ and bbsync:
             self.bzsync(
                 *args,
-                bz_api_key=bz_api_key,
-                force_synchronous_sync=force_synchronous_sync,
+                bbsync=bbsync,
                 **kwargs,
             )
 
-    def bzsync(self, *args, bz_api_key, **kwargs):
+    def bzsync(self, *args, **kwargs):
         """
         Bugzilla sync of a specific class instance
         """

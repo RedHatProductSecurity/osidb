@@ -16,7 +16,6 @@ from osidb.models import (
     CollaboratorLabel,
     CollaboratorLabelDefinition,
     Flaw,
-    FlawComment,
     FlawCVSS,
     FlawReference,
     FlawSource,
@@ -26,7 +25,6 @@ from osidb.models import (
 from osidb.tests.factories import (
     AffectFactory,
     FlawAcknowledgmentFactory,
-    FlawCommentFactory,
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
@@ -56,24 +54,6 @@ class TestEndpointsFlaws:
     """
     tests specific to /flaws endpoint
     """
-
-    def test_get_flaw_with_comments(self, auth_client, test_api_uri):
-        """retrieve specific flaw with comments from endpoint"""
-
-        flaw1 = FlawFactory()
-
-        response = auth_client().get(f"{test_api_uri}/flaws/{flaw1.cve_id}")
-        assert response.status_code == 200
-
-        flaw = Flaw.objects.get(cve_id=flaw1.cve_id)
-        FlawCommentFactory(flaw=flaw)
-        FlawCommentFactory(flaw=flaw)
-
-        response = auth_client().get(f"{test_api_uri}/flaws/{flaw1.cve_id}")
-        assert response.status_code == 200
-
-        body = response.json()
-        assert len(body["comments"]) == 2
 
     def test_get_flaw_with_acknowledgments(self, auth_client, test_api_uri):
         """retrieve specific flaw with flawacknowledgments from endpoint"""
@@ -203,7 +183,6 @@ class TestEndpointsFlaws:
         )
         AffectFactory(flaw=flaw1)
         assert flaw1.save() is None
-        FlawCommentFactory(flaw=flaw1)
         response = auth_client().get(f"{test_api_uri}/flaws/{flaw1.cve_id}")
         assert response.status_code == 200
         body = response.json()
@@ -212,7 +191,6 @@ class TestEndpointsFlaws:
             == Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED
         )
         assert body["nist_cvss_validation"] == Flaw.FlawNistCvssValidation.NOVALUE
-        assert len(body["comments"]) == 1
 
     def test_list_flaws(self, auth_client, test_api_uri):
         """retrieve list of flaws from endpoint"""
@@ -1548,7 +1526,6 @@ class TestEndpointsFlaws:
         AffectFactory(flaw=flaw1)
 
         assert flaw1.save() is None
-        FlawCommentFactory(flaw=flaw1)
 
         # attempt to access with unauthenticated client using good token value
         response = client.get(
@@ -1560,7 +1537,6 @@ class TestEndpointsFlaws:
             body["major_incident_state"]
             == Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED
         )
-        assert len(body["comments"]) == 1
 
     def test_flaw_create(self, auth_client, test_api_uri):
         """
@@ -1921,64 +1897,6 @@ class TestEndpointsFlaws:
             response.content
         )
         assert Flaw.objects.get(uuid=flaw.uuid).title == flaw.title
-
-    def test_flaw_comment_create(self, auth_client, test_api_uri):
-        """
-        Test that adding a flaw comment by sending a POST request works.
-        """
-
-        def new_flaw():
-            flaw = FlawFactory(embargoed=False)
-            AffectFactory(flaw=flaw)
-            response = auth_client().get(f"{test_api_uri}/flaws/{flaw.uuid}")
-            assert response.status_code == 200
-            assert not FlawComment._base_manager.filter(flaw=flaw).exists()
-            return flaw
-
-        def get_response(flaw, new_comment):
-            return auth_client().post(
-                f"{test_api_uri}/flaws/{flaw.uuid}/comments",
-                {
-                    "embargoed": False,
-                    "text": new_comment,
-                },
-                format="json",
-                HTTP_BUGZILLA_API_KEY="SECRET",
-                HTTP_JIRA_API_KEY="SECRET",
-            )
-
-        flaw = new_flaw()
-        assert not FlawComment.objects.filter(flaw=flaw).exists()
-        response = get_response(flaw, "HELLO WORLD COMMENT")
-        assert response.status_code == 201
-
-        # NOTE: In this test, `SYNC_TO_BZ and bz_api_key is not None` is False in BugzillaSyncMixin.
-        #       Therefore Flaw.bzsync() is not called, BugzillaQueryBuilder doesn't process the new
-        #       pending FlawComment, and new comment is not re-fetched through FlawCollector, and
-        #       the temporary pending FlawComment instance isn't updated.
-        assert FlawComment.objects.filter(flaw=flaw).exists()
-        first_comment = FlawComment.objects.filter(flaw=flaw).first()
-        assert first_comment.text == "HELLO WORLD COMMENT"
-        # In a real-world non-test scenario, the new comment's external_system_id might or might
-        # not get updated by bzimport, but in this test, there's no bzimport.
-        assert first_comment == FlawComment.objects.get(external_system_id="")
-
-        # Behaves like an ordinary non-idempotent POST endpoint. You can just simply post comments.
-        response = get_response(flaw, "ANOTHER HELLO WORLD COMMENT")
-        assert response.status_code == 201
-        response = auth_client().post(
-            f"{test_api_uri}/flaws/{flaw.uuid}/comments",
-            {
-                "creator": "illegal field setting",
-                "embargoed": False,
-                "text": "shouldn't be able to set creator",
-            },
-            format="json",
-            HTTP_BUGZILLA_API_KEY="SECRET",
-            HTTP_JIRA_API_KEY="SECRET",
-        )
-        body = response.json()
-        assert body["creator"] != "illegal field setting"
 
     def test_flaw_delete(self, auth_client, test_api_uri):
         """

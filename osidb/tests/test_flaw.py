@@ -7,7 +7,6 @@ from django.utils import timezone
 from freezegun import freeze_time
 
 from apps.bbsync.constants import RHSCL_BTS_KEY
-from apps.bbsync.models import BugzillaComponent, BugzillaProduct
 from collectors.bzimport.constants import FLAW_PLACEHOLDER_KEYWORD
 from osidb.acls import ACL
 from osidb.constants import BZ_ID_SENTINEL
@@ -18,7 +17,6 @@ from osidb.models import (
     CollaboratorLabelDefinition,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawReference,
     FlawSource,
@@ -29,7 +27,6 @@ from osidb.tests.factories import (
     AffectCVSSFactory,
     AffectFactory,
     FlawAcknowledgmentFactory,
-    FlawCommentFactory,
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
@@ -150,20 +147,6 @@ class TestFlaw:
         assert len(all_affects) == 2
         assert affect1 in all_affects
         assert affect2 in all_affects
-
-        comment1 = FlawCommentFactory(flaw=vuln_1)
-        comment2 = FlawComment(
-            flaw=vuln_1,
-            external_system_id="9999991",
-            acl_read=self.acl_read,
-            acl_write=self.acl_write,
-            text="some comment text",
-        )
-        comment2.save()
-        all_comments = vuln_1.comments.all()
-        assert len(all_comments) == 2
-        assert comment1 in all_comments
-        assert comment2 in all_comments
 
         reference1 = FlawReferenceFactory(flaw=vuln_1)
         reference2 = FlawReference.objects.create_flawreference(
@@ -626,14 +609,6 @@ class TestFlaw:
             f = FlawFactory(embargoed=False, source=FlawSource.REDHAT)
         og_local_updated_dt = f.local_updated_dt
         FlawAcknowledgmentFactory(flaw=f)
-        assert Flaw.objects.get(pk=f.uuid).local_updated_dt > og_local_updated_dt
-
-    @pytest.mark.enable_signals
-    def test_local_updated_dt_flaw_comment(self):
-        with freeze_time(tzdatetime(1998, 2, 25, 13, 27, 0)):
-            f = FlawFactory(embargoed=False)
-        og_local_updated_dt = f.local_updated_dt
-        FlawCommentFactory(flaw=f)
         assert Flaw.objects.get(pk=f.uuid).local_updated_dt > og_local_updated_dt
 
     @pytest.mark.enable_signals
@@ -2899,51 +2874,6 @@ class TestFlawValidators:
         flaw_ack = FlawAcknowledgmentFactory(flaw=flaw)
         assert FlawAcknowledgment.objects.count() == 1
         assert flaw_ack.valid_alerts.filter(name="public_source_no_ack").exists()
-
-    @pytest.mark.parametrize(
-        "is_same_product_name, should_raise",
-        [
-            (False, True),
-            (True, False),
-        ],
-    )
-    @pytest.mark.parametrize(
-        "ps_component,is_rhscl",
-        [
-            ("test-module", False),
-            ("rhscl-custom-collection-test-module", True),
-        ],
-    )
-    def test_validate_unknown_component(
-        self, is_same_product_name, should_raise, ps_component, is_rhscl
-    ):
-        """
-        Test that a flaw affecting a component not tracked in Bugzilla raises
-        alert if its not an override set in Product Definitions.
-        """
-        bts_key = "Not a RHSCL" if not is_rhscl else RHSCL_BTS_KEY
-        ps_module = PsModuleFactory(
-            name="test-ps-module",
-            bts_name="bugzilla",
-            bts_key=bts_key,
-            default_component="",
-        )
-        ps_update_stream = PsUpdateStreamFactory(
-            ps_module=ps_module, collections=["rhscl-custom-collection"]
-        )
-        product_name = (
-            ps_module.bts_key if is_same_product_name else "other-test-module"
-        )
-        bz_product = BugzillaProduct(name=product_name)
-        bz_product.save()
-        BugzillaComponent(name="test-module", product=bz_product).save()
-        affect = AffectFactory(
-            ps_update_stream=ps_update_stream.name, ps_component=ps_component
-        )
-
-        assert should_raise == bool(
-            affect.valid_alerts.filter(name="flaw_affects_unknown_component").exists()
-        )
 
     def test_dry_run_validations(self, private_source, public_source):
         """

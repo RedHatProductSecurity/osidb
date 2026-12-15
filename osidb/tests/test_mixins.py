@@ -711,7 +711,7 @@ class TestBugzillaJiraMixinIntegration:
     def test_manual_changes(
         self,
         bugzilla_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
         enable_jira_task_sync,
         enable_jira_tracker_sync,
         jira_token,
@@ -735,9 +735,10 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
-            force_synchronous_sync=True,
         )
+        # the flaw Bugzilla sync is asynchronous, so perform it inline here to
+        # assert the resulting bz_id without relying on the Celery worker
+        flaw._perform_bzsync(bz_api_key=bugzilla_token)
 
         ps_module = PsModuleFactory(name="ps-module-0")
         ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
@@ -755,7 +756,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
         flaw.refresh_from_db()
@@ -773,7 +774,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
         assert flaw.workflow_state == "DONE"
@@ -789,7 +790,7 @@ class TestBugzillaJiraMixinIntegration:
         self,
         auth_client,
         bugzilla_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
         enable_jira_task_sync,
         enable_jira_tracker_sync,
         jira_token,
@@ -839,7 +840,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
 
@@ -858,7 +859,7 @@ class TestBugzillaJiraMixinIntegration:
         flaw.save(
             jira_token=jira_token,
             jira_email=jira_email,
-            bz_api_key=bugzilla_token,
+            bbsync=True,
             raise_validation_error=False,
         )
 
@@ -957,7 +958,7 @@ class TestMultiMixinIntegration:
         self,
         auth_client,
         bugzilla_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
         enable_jira_task_sync,
         enable_jira_tracker_sync,
         jira_token,
@@ -1051,7 +1052,7 @@ class TestMultiMixinIntegration:
         self,
         auth_client,
         bugzilla_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
         enable_jira_task_sync,
         enable_jira_tracker_sync,
         jira_token,
@@ -1086,7 +1087,8 @@ class TestMultiMixinIntegration:
             component_overrides="",
             default_component="kernel",
             public_description="Fedora",
-            ps_product=PsProductFactory(),
+            # Bugzilla trackers are filed for community products only
+            ps_product=PsProductFactory(business_unit="Community"),
             bts_groups={"public": [], "embargoed": []},
         )
         ps_module.save()
@@ -1167,7 +1169,7 @@ class TestMultiMixinIntegration:
         self,
         auth_client,
         bugzilla_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
         enable_jira_task_sync,
         enable_jira_tracker_sync,
         jira_email,
@@ -1312,7 +1314,7 @@ class TestMultiMixinIntegration:
         self,
         auth_client,
         bugzilla_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
         enable_jira_task_sync,
         enable_jira_tracker_sync,
         jira_token,
@@ -1421,7 +1423,7 @@ class TestMultiMixinIntegration:
         self,
         auth_client,
         bugzilla_token,
-        enable_bz_async_sync,
+        enable_bz_sync,
         enable_jira_task_sync,
         enable_jira_tracker_sync,
         jira_token,

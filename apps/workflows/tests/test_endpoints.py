@@ -11,7 +11,6 @@ from osidb.models import (
     AffectCVSS,
     Flaw,
     FlawAcknowledgment,
-    FlawComment,
     FlawCVSS,
     FlawReference,
     Impact,
@@ -947,7 +946,6 @@ class TestFlawDraft:
     models_list = [
         Flaw,
         FlawAcknowledgment,
-        FlawComment,
         FlawCVSS,
         FlawReference,
         Affect,

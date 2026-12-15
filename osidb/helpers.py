@@ -124,7 +124,6 @@ def get_flaw_with_related_objects():
         # Flaw's direct reverse relationships
         "acknowledgments",
         "affects",
-        "comments",
         "cvss_scores",
         "package_versions",
         "references",
