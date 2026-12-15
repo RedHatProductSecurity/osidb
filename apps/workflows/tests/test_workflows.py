@@ -1374,3 +1374,238 @@ class TestClassificationRace:
         # the concurrent edit is still applied (the save was not lost, only its
         # stale classification was corrected)
         assert final.cwe_id == "CWE-79"
+
+
+class TestUpdateFieldsClassification:
+    """
+    Regression tests for the classification lost to update_fields.
+
+    Django builds its UPDATE from update_fields alone, so a narrowed save
+    silently drops everything the pre_save receivers set on the instance -
+    the workflow classification and the fields update_flaw_fields maintains.
+    Both are added back to the list before the write is built.
+    """
+
+    @pytest.mark.enable_signals
+    def test_update_fields_persists_classification(self):
+        """a narrowed save still writes the classification the pre_save computed"""
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="TASK-UPDATE-FIELDS",
+            owner="analyst@redhat.com",
+            cwe_id="",
+        )
+        flaw.save(raise_validation_error=False)
+        flaw.refresh_from_db()
+        assert flaw.workflow_state == "NEW"
+
+        # the CWE completes the last outstanding TRIAGE requirement
+        flaw.cwe_id = "CWE-79"
+        flaw.save(raise_validation_error=False, update_fields=["cwe_id"])
+
+        flaw.refresh_from_db()
+        assert flaw.cwe_id == "CWE-79"
+        assert flaw.workflow_state == "TRIAGE"
+
+    @pytest.mark.enable_signals
+    def test_update_fields_persists_local_updated_dt(self):
+        """a narrowed save still writes the fields update_flaw_fields sets"""
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="TASK-LOCAL-UPDATED-DT",
+        )
+        flaw.save(raise_validation_error=False)
+        flaw.refresh_from_db()
+        before = flaw.local_updated_dt
+
+        flaw.statement = "a new statement"
+        flaw.save(raise_validation_error=False, update_fields=["statement"])
+
+        flaw.refresh_from_db()
+        assert flaw.statement == "a new statement"
+        assert flaw.local_updated_dt > before
+
+    @pytest.mark.enable_signals
+    def test_update_fields_still_narrows_the_write(self):
+        """
+        the two extensions above must not quietly turn a narrowed save into a
+        full-row one - a field left out of update_fields stays unwritten
+        """
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="TASK-NARROW",
+        )
+        flaw.save(raise_validation_error=False)
+        flaw.refresh_from_db()
+        stored_title = flaw.title
+
+        flaw.statement = "a new statement"
+        flaw.title = "a new title not meant to be written"
+        flaw.save(raise_validation_error=False, update_fields=["statement"])
+
+        flaw.refresh_from_db()
+        assert flaw.statement == "a new statement"
+        assert flaw.title == stored_title
+
+    @pytest.mark.enable_signals
+    def test_update_fields_keeps_derived_field_with_its_source(self):
+        """
+        major_incident_start_dt is derived from major_incident_state, so a
+        narrowed save that does not carry the state must not write the date
+
+        the receiver recomputes the date from the in-memory state on every
+        save; persisting that without the state it was computed from would
+        leave an approved major incident with no start date. the divergence is
+        set up with a bulk update because it leaves updated_dt alone and so
+        slips past the mid-air collision guard, which is what makes the stale
+        in-memory state reachable at all.
+        """
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="TASK-DERIVED",
+        )
+        flaw.save(raise_validation_error=False)
+        flaw.refresh_from_db()
+
+        started = now()
+        Flaw.objects.filter(pk=flaw.pk).update(
+            auto_timestamps=False,
+            major_incident_state=Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+            major_incident_start_dt=started,
+        )
+        # the in-memory instance still carries the pre-update state
+        assert flaw.major_incident_state == Flaw.FlawMajorIncident.NOVALUE
+
+        flaw.statement = "a new statement"
+        flaw.save(raise_validation_error=False, update_fields=["statement"])
+
+        flaw.refresh_from_db()
+        assert flaw.statement == "a new statement"
+        assert (
+            flaw.major_incident_state == Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED
+        )
+        assert flaw.major_incident_start_dt == started
+
+    @pytest.mark.enable_signals
+    def test_update_fields_writes_derived_field_alongside_its_source(self):
+        """
+        the other half: when the source column is in the write the derived one
+        joins it, so the pair stays consistent
+        """
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="TASK-DERIVED-PAIR",
+        )
+        flaw.save(raise_validation_error=False)
+        flaw.refresh_from_db()
+        assert flaw.major_incident_start_dt is None
+
+        flaw.major_incident_state = Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED
+        flaw.save(raise_validation_error=False, update_fields=["major_incident_state"])
+
+        flaw.refresh_from_db()
+        assert (
+            flaw.major_incident_state == Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED
+        )
+        assert flaw.major_incident_start_dt is not None
+
+    @pytest.mark.enable_signals
+    def test_update_fields_untouched_without_a_task(self):
+        """
+        a flaw with no task is never classified so its workflow columns stay
+        out of the narrowed write - the in-memory values were never re-based
+        on the stored row and must not be allowed to overwrite it
+        """
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="",
+        )
+        flaw.save(raise_validation_error=False)
+
+        # a stale classification on the in-memory instance, as a partially
+        # built or outdated copy would carry
+        flaw.workflow_name = "REJECTED"
+        flaw.workflow_state = "DONE"
+        flaw.statement = "a new statement"
+        flaw.save(raise_validation_error=False, update_fields=["statement"])
+
+        flaw.refresh_from_db()
+        assert flaw.statement == "a new statement"
+        assert flaw.workflow_name == ""
+        assert flaw.workflow_state == ""
+
+    def test_update_fields_untouched_when_classifier_does_not_run(self):
+        """
+        deliberately no enable_signals marker, so the pre_save classifier is
+        disconnected and never runs
+
+        save() must not write the workflow columns on its own initiative - only
+        the classifier having actually changed them licenses the follow-up
+        write, so a stale in-memory classification stays out of the database
+        """
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="TASK-NO-CLASSIFIER",
+        )
+        flaw.refresh_from_db()
+        # the classifier never ran, so the columns were left empty
+        assert flaw.workflow_name == ""
+        assert flaw.workflow_state == ""
+
+        # a stale classification on the in-memory instance
+        flaw.workflow_name = "REJECTED"
+        flaw.workflow_state = "DONE"
+        flaw.statement = "a new statement"
+        flaw.save(raise_validation_error=False, update_fields=["statement"])
+
+        flaw.refresh_from_db()
+        assert flaw.statement == "a new statement"
+        assert flaw.workflow_name == ""
+        assert flaw.workflow_state == ""
+
+
+class TestClassificationAnnotationRefresh:
+    """
+    The stored classification is read from a Postgres annotation built when the
+    row is fetched, and refresh_from_db() reloads concrete fields only - so the
+    annotation has to be dropped on refresh or it survives as a stale snapshot.
+    """
+
+    @pytest.mark.enable_signals
+    def test_refresh_from_db_drops_the_stale_annotation(self):
+        flaw = FlawFactory(
+            embargoed=False,
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+            task_key="TASK-ANNOTATION",
+            owner="analyst@redhat.com",
+            cwe_id="",
+        )
+        flaw.save(raise_validation_error=False)
+
+        # fetched through the manager, so it carries the annotation
+        stale = Flaw.objects.get(pk=flaw.pk)
+        assert stale.classification["state"] == "NEW"
+
+        # advance the flaw behind the first instance's back
+        flaw.cwe_id = "CWE-79"
+        flaw.save(raise_validation_error=False)
+        assert flaw.workflow_state == "TRIAGE"
+
+        stale.refresh_from_db()
+        assert stale.workflow_state == "TRIAGE"
+        assert stale.classification["state"] == "TRIAGE"

@@ -350,11 +350,34 @@ class Flaw(
         """convert to string"""
         return str(self.uuid)
 
+    # the columns the update_flaw_fields pre_save receiver (osidb/signals.py)
+    # sets on the instance unconditionally - a caller-supplied update_fields has
+    # to be extended with them or Django builds its UPDATE without them and
+    # drops the values
+    SIGNAL_MANAGED_FIELDS = frozenset({"local_updated_dt"})
+
+    # the same receiver also derives major_incident_start_dt from
+    # major_incident_state, and a derived column may only join the write when
+    # its source column does: a narrowed save that leaves the state out would
+    # otherwise recompute the date from whatever state the in-memory instance
+    # happens to carry and persist it over a row whose state it never touches,
+    # leaving an approved major incident with no start date
+    DERIVED_FIELDS = {"major_incident_state": "major_incident_start_dt"}
+
     def save(self, *args, **kwargs):
         # Automatically convert empty string values to null, since validation is skipped for
         # empty strings
         if self.cve_id == "":
             self.cve_id = None
+
+        # the receiver runs later, in pre_save, so its columns have to join
+        # update_fields here - an empty one is a Django no-op and must stay one
+        if kwargs.get("update_fields"):
+            update_fields = set(kwargs["update_fields"]) | self.SIGNAL_MANAGED_FIELDS
+            for source, derived in self.DERIVED_FIELDS.items():
+                if source in update_fields:
+                    update_fields.add(derived)
+            kwargs["update_fields"] = update_fields
 
         # provide the save diff as an argument
         # so we can freely save and still have it
