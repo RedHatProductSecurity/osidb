@@ -43,7 +43,6 @@ from pghistory.models import Events
 from rest_framework import serializers as drf_serializers
 from rest_framework import status
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.mixins import ListModelMixin
 from rest_framework.permissions import AllowAny, IsAuthenticatedOrReadOnly
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -58,7 +57,6 @@ from rest_framework.utils.urls import remove_query_param, replace_query_param
 from rest_framework.validators import UniqueTogetherValidator
 from rest_framework.views import APIView
 from rest_framework.viewsets import (
-    GenericViewSet,
     ModelViewSet,
     ReadOnlyModelViewSet,
     ViewSet,
@@ -80,11 +78,9 @@ from osidb.models import (
     AffectCVSS,
     AffectV1,
     BULabel,
-    CollaboratorLabelDefinition,
     Flaw,
     FlawLabel,
     ProductFamilyLabel,
-    ProductFamilyLabelDefinition,
     PsModule,
     PsUpdateStream,
     Tracker,
@@ -141,8 +137,6 @@ from .serializer import (
     FlawAcknowledgmentPostSerializer,
     FlawAcknowledgmentPutSerializer,
     FlawAcknowledgmentSerializer,
-    FlawCollaboratorPostSerializer,
-    FlawCollaboratorSerializer,
     FlawCommentPostSerializer,
     FlawCommentSerializer,
     FlawCVSSPostSerializer,
@@ -168,7 +162,6 @@ from .serializer import (
     IncidentRequestSerializer,
     IntegrationTokenGetSerializer,
     IntegrationTokenPatchSerializer,
-    LabelDefinitionSerializer,
     SyncManagerSerializer,
     TrackerPostSerializer,
     TrackerSerializer,
@@ -2342,52 +2335,6 @@ class AlertView(RudimentaryUserPathLoggingMixin, ModelViewSet):
 @extend_schema_view(
     list=extend_schema(
         description="List labels for a Flaw. Requires parent Flaw read access only.",
-        deprecated=True,
-    ),
-    retrieve=extend_schema(
-        description="Retrieve a label for a Flaw. Requires parent Flaw read access only.",
-        deprecated=True,
-    ),
-    create=extend_schema(
-        description="Require parent Flaw write ACLs for create/update/destroy.",
-        request=FlawCollaboratorPostSerializer,
-        deprecated=True,
-    ),
-    update=extend_schema(
-        description="Require parent Flaw write ACLs for create/update/destroy.",
-        request=FlawCollaboratorPostSerializer,
-        deprecated=True,
-    ),
-    destroy=extend_schema(
-        description="Require parent Flaw write ACLs for create/update/destroy.",
-        deprecated=True,
-    ),
-)
-class FlawLabelV1View(
-    RudimentaryUserPathLoggingMixin,
-    SubFlawWriteACLMixin,
-    SubFlawViewGetMixin,
-    ModelViewSet,
-):
-    serializer_class = FlawCollaboratorSerializer
-    http_method_names = get_valid_http_methods(ModelViewSet)
-    permission_classes = [IsAuthenticatedOrReadOnly]
-
-    def destroy(self, request, *args, **kwargs):
-        require_flaw_write_or_404(self.get_flaw())
-        instance = self.get_object()
-        if instance.type == FlawLabel.LabelType.PRODUCT_FAMILY:
-            raise PermissionDenied(
-                {"label": "Product family labels cannot be deleted."}
-            )
-        if instance.type == FlawLabel.LabelType.BU:
-            raise PermissionDenied({"label": "BU labels cannot be deleted."})
-        return super().destroy(request, *args, **kwargs)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        description="List labels for a Flaw. Requires parent Flaw read access only.",
     ),
     retrieve=extend_schema(
         description="Retrieve a label for a Flaw. Requires parent Flaw read access only.",
@@ -2422,60 +2369,6 @@ class FlawLabelView(
         if instance.type == FlawLabel.LabelType.BU:
             raise PermissionDenied({"name": "BU labels cannot be deleted."})
         return super().destroy(request, *args, **kwargs)
-
-
-@extend_schema_view(
-    list=extend_schema(deprecated=True),
-    retrieve=extend_schema(deprecated=True),
-)
-class LabelView(
-    RudimentaryUserPathLoggingMixin,
-    ListModelMixin,
-    GenericViewSet,
-):
-    serializer_class = LabelDefinitionSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    lookup_field = "uuid"
-
-    _DEFINITION_MODELS = None
-
-    @classmethod
-    def _get_definition_models(cls):
-        if cls._DEFINITION_MODELS is None:
-            cls._DEFINITION_MODELS = [
-                (CollaboratorLabelDefinition, FlawLabel.LabelType.CONTEXT_BASED),
-                (ProductFamilyLabelDefinition, FlawLabel.LabelType.PRODUCT_FAMILY),
-            ]
-        return cls._DEFINITION_MODELS
-
-    def get_queryset(self):
-        results = []
-        for model, label_type in self._get_definition_models():
-            for d in model.objects.all():
-                results.append({"name": d.name, "type": label_type})
-        return results
-
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                "uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.PATH,
-                description="A UUID string identifying this flaw label.",
-            )
-        ]
-    )
-    def retrieve(self, request, uuid=None, *args, **kwargs):
-        for model, label_type in self._get_definition_models():
-            try:
-                d = model.objects.get(uuid=uuid)
-                serializer = self.get_serializer({"name": d.name, "type": label_type})
-                return Response(serializer.data)
-            except model.DoesNotExist:
-                continue
-        from django.http import Http404
-
-        raise Http404
 
 
 JIRA_RELATIVE_PATH_ERROR = "A Jira-relative path is required."

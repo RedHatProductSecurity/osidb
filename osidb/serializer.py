@@ -2002,13 +2002,6 @@ class FlawCVSSV2PostSerializer(FlawCVSSV2Serializer): ...
 class FlawCVSSV2PutSerializer(FlawCVSSV2Serializer): ...
 
 
-class LabelDefinitionSerializer(serializers.Serializer):
-    """Serializer for label definition registry entries."""
-
-    name = serializers.CharField(max_length=255)
-    type = serializers.CharField(read_only=True)
-
-
 def _copy_parent_flaw_acls(validated_data):
     """
     Copy acl_read/acl_write from the parent Flaw into validated_data when
@@ -2149,18 +2142,6 @@ class FlawCollaboratorSerializer(TrackingMixinSerializer):
             instance.flaw.tasksync_bu_label_owners()
 
         return instance
-
-
-@extend_schema_serializer(exclude_fields=["flaw", "relevant"])
-class FlawCollaboratorPostSerializer(FlawCollaboratorSerializer):
-    type = serializers.ChoiceField(
-        choices=[
-            c
-            for c in FlawLabel.LabelType.choices
-            if c[0] != FlawLabel.LabelType.PRODUCT_FAMILY
-        ],
-        default=FlawLabel.LabelType.CONTEXT_BASED,
-    )
 
 
 class FlawLabelSerializer(TrackingMixinSerializer):

@@ -20,7 +20,6 @@ from .api_views import (
     FlawCVSSV2View,
     FlawCVSSView,
     FlawIntrospectionView,
-    FlawLabelV1View,
     FlawLabelView,
     FlawPackageVersionView,
     FlawReferenceView,
@@ -29,7 +28,6 @@ from .api_views import (
     FlawView,
     IncidentRequestView,
     JiraStageForwarderView,
-    LabelView,
     ManifestView,
     StatusView,
     SyncManagerViewSet,
@@ -65,12 +63,6 @@ router.register(
     FlawReferenceView,
     basename="flawreferences",
 )
-router.register(
-    r"flaws/(?P<flaw_id>[^/.]+)/labels",
-    FlawLabelV1View,
-    basename="flawlabels",
-)
-router.register("labels", LabelView, basename="labels")
 router.register(r"affects", AffectV1View)
 router.register(
     r"affects/(?P<affect_id>[^/.]+)/cvss_scores", AffectCVSSView, basename="affectcvss"
