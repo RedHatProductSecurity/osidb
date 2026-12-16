@@ -43,6 +43,8 @@ class TestJiraTrackerConvertor:
         assert tracker.status == "Closed"
         assert tracker.resolution == "Done"
         assert tracker.ps_update_stream == "amq-7.1"
+        # parsed out of the summary and stored in a real column
+        assert tracker.ps_component == "elasticsearch"
         assert tracker.created_dt == datetime.datetime(
             2014, 8, 4, 15, 7, 19, tzinfo=datetime.timezone.utc
         )

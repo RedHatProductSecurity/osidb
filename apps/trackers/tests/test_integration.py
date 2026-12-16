@@ -59,6 +59,7 @@ class TestTrackerSaver:
             bz_id=None,  # creating new tracker
             embargoed=flaw.embargoed,
             ps_update_stream=ps_update_stream.name,
+            ps_component=affect.ps_component,
             type=Tracker.TrackerType.BUGZILLA,
             status="NEW",
             resolution="",
@@ -66,7 +67,6 @@ class TestTrackerSaver:
                 "blocks": f'["{flaw.bz_id}"]',
                 "whiteboard": {"flaws": [flaw.uuid]},
                 "ps_module": affect.ps_module,
-                "ps_component": affect.ps_component,
             },
         )
         assert tracker.bz_id is None
@@ -136,6 +136,7 @@ class TestTrackerSaver:
             bz_id=tracker_id,
             embargoed=flaw.embargoed,
             ps_update_stream=ps_update_stream.name,
+            ps_component=affect.ps_component,
             type=Tracker.TrackerType.BUGZILLA,
             status="NEW",
             resolution="",
@@ -143,7 +144,6 @@ class TestTrackerSaver:
                 "whiteboard": {"flaws": [flaw.uuid]},
                 "updated_dt": updated_dt,
                 "ps_module": affect.ps_module,
-                "ps_component": affect.ps_component,
             },
             updated_dt=timezone.datetime.strptime(updated_dt, BZ_DT_FMT),
         )

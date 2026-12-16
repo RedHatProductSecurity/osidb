@@ -423,7 +423,6 @@ class TestMetadataCollector:
             "project": {"id": "12337520"},
             "summary": "test validations",
             "description": "this is a simple test",
-            "ps_component": "component",
             "labels": json.dumps(
                 [flaw.cve_id, "Security", "SecurityTracking", "component:elasticsearch"]
             ),
@@ -431,6 +430,7 @@ class TestMetadataCollector:
 
         tracker = TrackerFactory.build(
             ps_update_stream=ps_update_stream.name,
+            ps_component="component",
             external_system_id=tracker_id,
             type=Tracker.TrackerType.JIRA,
             embargoed=False,

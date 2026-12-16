@@ -62,6 +62,77 @@ class TestEndpointsTrackers:
         assert tracker.affects.count() == 1
         assert tracker.affects.first().uuid == affect.uuid
 
+    def test_tracker_create_inherits_ps_component(self, auth_client, test_api_v2_uri):
+        """
+        Test that a tracker created through the API takes the ps_component of
+        the affect it is filed against.
+
+        The column is read-only in the serializer, so the value cannot be
+        supplied by the client - it is derived on creation and only later
+        confirmed by the first sync back from the BTS. Trackers that predate
+        the column instead got their value from their meta_attr or their
+        oldest affect by migration 0297. See
+        osidb/tests/test_tracker_ps_component_backfill.py.
+        """
+        ps_module = PsModuleFactory(bts_name="jboss")
+        ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
+        affect = AffectFactory(
+            flaw__embargoed=False,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            ps_update_stream=ps_update_stream.name,
+            ps_component="inherited-component",
+        )
+
+        tracker_data = {
+            "affects": [affect.uuid],
+            "embargoed": False,
+            "ps_update_stream": ps_update_stream.name,
+            # read-only, so the affect value must win over this one
+            "ps_component": "ignored-component",
+        }
+        response = auth_client().post(
+            f"{test_api_v2_uri}/trackers",
+            tracker_data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+            HTTP_JIRA_API_KEY="SECRET",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["ps_component"] == "inherited-component"
+        tracker = Tracker.objects.first()
+        assert tracker.ps_component == "inherited-component"
+
+    def test_tracker_create_without_affects(self, auth_client, test_api_v2_uri):
+        """
+        Test that creating a tracker without any affect is rejected cleanly.
+
+        An empty affect list passes field validation, so the ps_component
+        derivation must tolerate it and leave the rejection to the existing
+        "Tracker must be associated with an affect" validator. Indexing the
+        affect list unguarded would instead raise an IndexError and turn this
+        400 into a 500.
+        """
+        ps_module = PsModuleFactory(bts_name="jboss")
+        ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
+
+        tracker_data = {
+            "affects": [],
+            "embargoed": False,
+            "ps_update_stream": ps_update_stream.name,
+        }
+        response = auth_client().post(
+            f"{test_api_v2_uri}/trackers",
+            tracker_data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+            HTTP_JIRA_API_KEY="SECRET",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert Tracker.objects.count() == 0
+
     @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss"])
     @pytest.mark.parametrize("operation", ["create", "update"])
     def test_existing_tracker_is_not_stolen(
@@ -735,3 +806,51 @@ class TestEndpointsTrackers:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["count"] == 1
         assert response.data["results"][0]["cve_id"] == flaw.cve_id
+
+    @pytest.mark.enable_signals
+    def test_filter_tracker_by_ps_component(
+        self, auth_client, test_api_uri, test_api_v2_uri
+    ):
+        """
+        Filter trackers by their own ps_component column.
+
+        The field is exposed by both TrackerFilter and TrackerV1Filter, so
+        both endpoints are checked.
+        """
+        ps_module = PsModuleFactory(bts_name="jboss")
+        ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
+        affect = AffectFactory(
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            ps_update_stream=ps_update_stream.name,
+        )
+        matching = TrackerFactory(
+            affects=[affect],
+            embargoed=affect.flaw.embargoed,
+            ps_update_stream=ps_update_stream.name,
+            ps_component="wanted-component",
+            type=Tracker.BTS2TYPE[ps_module.bts_name],
+        )
+        # the factory does not set a component, so this one is also a
+        # regression check that a blank component is simply not matched
+        TrackerFactory(
+            affects=[affect],
+            embargoed=affect.flaw.embargoed,
+            ps_update_stream=ps_update_stream.name,
+            ps_component="other-component",
+            type=Tracker.BTS2TYPE[ps_module.bts_name],
+        )
+        TrackerFactory(
+            affects=[affect],
+            embargoed=affect.flaw.embargoed,
+            ps_update_stream=ps_update_stream.name,
+            type=Tracker.BTS2TYPE[ps_module.bts_name],
+        )
+
+        for uri in (test_api_uri, test_api_v2_uri):
+            response = auth_client().get(
+                f"{uri}/trackers?ps_component=wanted-component"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            assert response.data["count"] == 1
+            assert response.data["results"][0]["uuid"] == str(matching.uuid)

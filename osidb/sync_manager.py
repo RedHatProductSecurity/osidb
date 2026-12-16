@@ -597,14 +597,14 @@ class BZTrackerDownloadManager(SyncManager):
                 try:
                     affect = flaw.affects.get(
                         ps_update_stream=tracker.ps_update_stream,
-                        ps_component=tracker.meta_attr["ps_component"],
+                        ps_component=tracker.ps_component,
                     )
                 except Affect.DoesNotExist:
                     failed_affects.append(
                         (
                             bz_id,
                             tracker.ps_update_stream,
-                            tracker.meta_attr["ps_component"],
+                            tracker.ps_component,
                         )
                     )
                 else:
@@ -632,7 +632,7 @@ class BZTrackerDownloadManager(SyncManager):
                 try:
                     affect = flaw.affects.get(
                         ps_update_stream=tracker.ps_update_stream,
-                        ps_component=tracker.meta_attr["ps_component"],
+                        ps_component=tracker.ps_component,
                     )
                 except Affect.DoesNotExist:
                     # tracker created against
@@ -641,7 +641,7 @@ class BZTrackerDownloadManager(SyncManager):
                         (
                             flaw_uuid,
                             tracker.ps_update_stream,
-                            tracker.meta_attr["ps_component"],
+                            tracker.ps_component,
                         )
                     )
                     continue
@@ -1001,7 +1001,7 @@ class JiraTrackerDownloadManager(SyncManager):
             try:
                 affect = flaw.affects.get(
                     ps_update_stream=tracker.ps_update_stream,
-                    ps_component=tracker.meta_attr["ps_component"],
+                    ps_component=tracker.ps_component,
                 )
             except Affect.DoesNotExist:
                 # tracker created against
@@ -1010,7 +1010,7 @@ class JiraTrackerDownloadManager(SyncManager):
                     (
                         flaw.bz_id,
                         tracker.ps_update_stream,
-                        tracker.meta_attr["ps_component"],
+                        tracker.ps_component,
                     )
                 )
                 continue
