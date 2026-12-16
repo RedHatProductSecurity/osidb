@@ -637,31 +637,8 @@ class TrackerSerializer(
         "status",
         "resolved_dt",
     )
-    errata = serializers.SerializerMethodField()
     meta_attr = serializers.SerializerMethodField()
     cve_id = serializers.CharField(allow_blank=True, read_only=True)
-
-    @extend_schema_field(
-        {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "et_id": {"type": "integer"},
-                    "advisory_name": {"type": "string"},
-                    "shipped_dt": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": True,
-                    },
-                    "created_dt": {"type": "string", "format": "date-time"},
-                    "updated_dt": {"type": "string", "format": "date-time"},
-                },
-            },
-        }
-    )
-    def get_errata(self, obj):
-        return []
 
     @extend_schema_field(
         {
@@ -680,7 +657,6 @@ class TrackerSerializer(
             [
                 "affects",
                 "cve_id",
-                "errata",
                 "external_system_id",
                 "meta_attr",
                 "ps_update_stream",

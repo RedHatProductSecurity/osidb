@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - remove the deprecated no-op workflow mutation endpoints
+- remove the deprecated errata filters and serializer field
 
 ## [5.24.1] - 2026-12-10
 ### Added

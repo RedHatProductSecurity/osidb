@@ -2632,63 +2632,6 @@ paths:
           - WONTFIX
           - WONTREPORT
       - in: query
-        name: affects__tracker__errata__advisory_name
-        schema:
-          type: string
-      - in: query
-        name: affects__tracker__errata__advisory_name__in
-        schema:
-          type: array
-          items:
-            type: string
-        description: Multiple values may be separated by commas.
-        explode: false
-        style: form
-      - in: query
-        name: affects__tracker__errata__et_id
-        schema:
-          type: number
-      - in: query
-        name: affects__tracker__errata__shipped_dt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__date
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__tracker__errata__shipped_dt__date__gte
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__tracker__errata__shipped_dt__date__lte
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__tracker__errata__shipped_dt__gt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__gte
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__lt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__lte
-        schema:
-          type: string
-          format: date-time
-      - in: query
         name: affects__trackers__created_dt
         schema:
           type: string
@@ -2732,54 +2675,6 @@ paths:
         name: affects__trackers__embargoed
         schema:
           type: boolean
-      - in: query
-        name: affects__trackers__errata__advisory_name
-        schema:
-          type: string
-      - in: query
-        name: affects__trackers__errata__et_id
-        schema:
-          type: number
-      - in: query
-        name: affects__trackers__errata__shipped_dt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__trackers__errata__shipped_dt__date
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__trackers__errata__shipped_dt__date__gte
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__trackers__errata__shipped_dt__date__lte
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__trackers__errata__shipped_dt__gt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__trackers__errata__shipped_dt__gte
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__trackers__errata__shipped_dt__lt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__trackers__errata__shipped_dt__lte
-        schema:
-          type: string
-          format: date-time
       - in: query
         name: affects__trackers__external_system_id
         schema:
@@ -3422,9 +3317,6 @@ paths:
             - -acknowledgments__name
             - -acknowledgments__updated_dt
             - -acknowledgments__uuid
-            - -affects__tracker__errata__advisory_name
-            - -affects__tracker__errata__et_id
-            - -affects__tracker__errata__shipped_dt
             - -bz_id
             - -comment_zero
             - -components
@@ -3467,9 +3359,6 @@ paths:
             - acknowledgments__name
             - acknowledgments__updated_dt
             - acknowledgments__uuid
-            - affects__tracker__errata__advisory_name
-            - affects__tracker__errata__et_id
-            - affects__tracker__errata__shipped_dt
             - bz_id
             - comment_zero
             - components
@@ -10237,63 +10126,6 @@ paths:
         schema:
           type: boolean
       - in: query
-        name: affects__tracker__errata__advisory_name
-        schema:
-          type: string
-      - in: query
-        name: affects__tracker__errata__advisory_name__in
-        schema:
-          type: array
-          items:
-            type: string
-        description: Multiple values may be separated by commas.
-        explode: false
-        style: form
-      - in: query
-        name: affects__tracker__errata__et_id
-        schema:
-          type: number
-      - in: query
-        name: affects__tracker__errata__shipped_dt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__date
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__tracker__errata__shipped_dt__date__gte
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__tracker__errata__shipped_dt__date__lte
-        schema:
-          type: string
-          format: date
-      - in: query
-        name: affects__tracker__errata__shipped_dt__gt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__gte
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__lt
-        schema:
-          type: string
-          format: date-time
-      - in: query
-        name: affects__tracker__errata__shipped_dt__lte
-        schema:
-          type: string
-          format: date-time
-      - in: query
         name: affects__tracker__external_system_id
         schema:
           type: string
@@ -11022,9 +10854,6 @@ paths:
             - -affects__ps_update_stream
             - -affects__resolution
             - -affects__tracker__created_dt
-            - -affects__tracker__errata__advisory_name
-            - -affects__tracker__errata__et_id
-            - -affects__tracker__errata__shipped_dt
             - -affects__tracker__external_system_id
             - -affects__tracker__ps_update_stream
             - -affects__tracker__resolution
@@ -11085,9 +10914,6 @@ paths:
             - affects__ps_update_stream
             - affects__resolution
             - affects__tracker__created_dt
-            - affects__tracker__errata__advisory_name
-            - affects__tracker__errata__et_id
-            - affects__tracker__errata__shipped_dt
             - affects__tracker__external_system_id
             - affects__tracker__ps_update_stream
             - affects__tracker__resolution
@@ -21029,26 +20855,6 @@ components:
         cve_id:
           type: string
           readOnly: true
-        errata:
-          type: array
-          items:
-            type: object
-            properties:
-              et_id:
-                type: integer
-              advisory_name:
-                type: string
-              shipped_dt:
-                type: string
-                format: date-time
-                nullable: true
-              created_dt:
-                type: string
-                format: date-time
-              updated_dt:
-                type: string
-                format: date-time
-          readOnly: true
         external_system_id:
           type: string
           readOnly: true
@@ -21119,7 +20925,6 @@ components:
       - created_dt
       - cve_id
       - embargoed
-      - errata
       - external_system_id
       - not_affected_justification
       - ps_component
@@ -21142,26 +20947,6 @@ components:
             format: uuid
         cve_id:
           type: string
-          readOnly: true
-        errata:
-          type: array
-          items:
-            type: object
-            properties:
-              et_id:
-                type: integer
-              advisory_name:
-                type: string
-              shipped_dt:
-                type: string
-                format: date-time
-                nullable: true
-              created_dt:
-                type: string
-                format: date-time
-              updated_dt:
-                type: string
-                format: date-time
           readOnly: true
         ps_update_stream:
           type: string
@@ -21229,7 +21014,6 @@ components:
       - created_dt
       - cve_id
       - embargoed
-      - errata
       - not_affected_justification
       - ps_component
       - ps_update_stream
@@ -21368,26 +21152,6 @@ components:
         cve_id:
           type: string
           readOnly: true
-        errata:
-          type: array
-          items:
-            type: object
-            properties:
-              et_id:
-                type: integer
-              advisory_name:
-                type: string
-              shipped_dt:
-                type: string
-                format: date-time
-                nullable: true
-              created_dt:
-                type: string
-                format: date-time
-              updated_dt:
-                type: string
-                format: date-time
-          readOnly: true
         external_system_id:
           type: string
           readOnly: true
@@ -21458,7 +21222,6 @@ components:
       - created_dt
       - cve_id
       - embargoed
-      - errata
       - external_system_id
       - not_affected_justification
       - ps_component
