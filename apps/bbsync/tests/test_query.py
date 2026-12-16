@@ -230,7 +230,7 @@ class TestGenerateBasics:
         "workflow_state,result",
         [
             ("", "vulnerability"),
-            ("NEW", "vulnerability-draft"),
+            ("NEW", "vulnerability"),
             ("TRIAGE", "vulnerability"),
             ("PRE_SECONDARY_ASSESSMENT", "vulnerability"),
             ("SECONDARY_ASSESSMENT", "vulnerability"),
@@ -242,10 +242,9 @@ class TestGenerateBasics:
         self, workflow_state, result, has_meta_attr
     ):
         """
-        Test that component is set to "vulnerability-draft" in NEW
-        workflow state and to "vulnerability" in other states when the flaw
-        hasn't been synced to bugzilla yet or when its component was previously
-        set to "vulnerability-draft".
+        Test that component is always set to "vulnerability" regardless of
+        workflow state, also when the flaw hasn't been synced to bugzilla yet
+        or when its component was previously set to "vulnerability-draft".
         """
         if has_meta_attr:
             flaw = FlawFactory(
@@ -265,7 +264,7 @@ class TestGenerateBasics:
     @pytest.mark.parametrize("has_meta_attr", [True, False])
     def test_generate_component_rejected_workflow(self, has_meta_attr):
         """
-        Test that component is set to "vulnerability-draft" for flaws in the
+        Test that component is set to "vulnerability" for flaws in the
         REJECTED workflow when the flaw hasn't been synced to bugzilla yet or
         when its component was previously set to "vulnerability-draft".
         """
@@ -284,7 +283,7 @@ class TestGenerateBasics:
             )
 
         bbq = FlawBugzillaQueryBuilder(flaw)
-        assert bbq.query["component"] == "vulnerability-draft"
+        assert bbq.query["component"] == "vulnerability"
 
     @pytest.mark.parametrize(
         "workflow_state",

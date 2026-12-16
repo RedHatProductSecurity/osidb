@@ -193,15 +193,10 @@ class FlawBugzillaQueryBuilder(BugzillaQueryBuilder):
 
     def generate_component(self):
         """
-        generate component to differentiate between flaw and flaw draft
+        generate Bugzilla component of the flaw bug
         """
 
         component = "vulnerability"
-
-        if (
-            self.flaw.workflow_state == "NEW" or self.flaw.workflow_name == "REJECTED"
-        ) and self.flaw.meta_attr.get("bz_component") in [None, "vulnerability-draft"]:
-            component = "vulnerability-draft"
 
         self._query["component"] = component
 
