@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - The ps_component for Trackers is now a column, instead of a value in meta_attr (OSIDB-5960)
 
+### Removed
+- remove the deprecated no-op workflow mutation endpoints
+
 ## [5.24.1] - 2026-12-10
 ### Added
 - sync BU label owners to the related OSIM task Contributors (OSIDB-5711)

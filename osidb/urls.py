@@ -6,12 +6,6 @@ from django.urls import include, path, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework import routers
 
-from apps.workflows.api import (
-    PromoteWorkflow,
-    RejectWorkflow,
-    ResetWorkflow,
-    RevertWorkflow,
-)
 from osidb.helpers import get_execution_env
 
 from .api_views import (
@@ -112,22 +106,6 @@ urlpatterns = [
         rf"^api/{OSIDB_API_VERSION}/available-flaws/(?P<cve_id>[^/.]+)",
         flaw_available,
         name="flawavailable",
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/promote$",
-        PromoteWorkflow.as_view(),
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/revert$",
-        RevertWorkflow.as_view(),
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/reset$",
-        ResetWorkflow.as_view(),
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/reject$",
-        RejectWorkflow.as_view(),
     ),
     re_path(
         rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/incident-requests$",
