@@ -2328,9 +2328,7 @@ class FlawLabelPutSerializer(FlawLabelSerializer):
     )
 
 
-@extend_schema_serializer(
-    deprecate_fields=["group_key", "team_id", "requires_cve_description"]
-)
+@extend_schema_serializer(deprecate_fields=["group_key", "team_id"])
 class FlawSerializer(
     ACLMixinSerializer,
     BugzillaSyncMixinSerializer,
@@ -2399,7 +2397,6 @@ class FlawSerializer(
     package_versions = PackageSerializer(many=True, read_only=True)
     upstream_data = UpstreamDataSerializer(many=True, read_only=True)
 
-    requires_cve_description = serializers.SerializerMethodField()
     selected_cve_description = serializers.ReadOnlyField()
 
     labels = FlawLabelSerializer(many=True, required=False, read_only=True)
@@ -2414,9 +2411,6 @@ class FlawSerializer(
     )
     def get_meta_attr(self, obj):
         return super().get_meta_attr(obj)
-
-    def get_requires_cve_description(self, obj):
-        return obj.FlawRequiresCVEDescription.NOVALUE
 
     @extend_schema_field(AffectSerializer(many=True))
     def get_affects(self, obj):
@@ -2467,7 +2461,6 @@ class FlawSerializer(
                 "comment_zero",
                 "cve_description",
                 "selected_cve_description",
-                "requires_cve_description",
                 "statement",
                 "cwe_id",
                 "unembargo_dt",
@@ -2687,7 +2680,6 @@ class FlawSerializer(
     deprecate_fields=[
         "group_key",
         "team_id",
-        "requires_cve_description",
     ],
 )
 class FlawPostSerializer(FlawSerializer):
@@ -2700,7 +2692,6 @@ class FlawPostSerializer(FlawSerializer):
     deprecate_fields=[
         "group_key",
         "team_id",
-        "requires_cve_description",
     ],
 )
 class FlawPutSerializer(FlawSerializer):

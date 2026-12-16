@@ -17241,10 +17241,6 @@ components:
         selected_cve_description:
           type: string
           readOnly: true
-        requires_cve_description:
-          type: string
-          readOnly: true
-          deprecated: true
         statement:
           type: string
         cwe_id:
@@ -17395,7 +17391,6 @@ components:
       - labels
       - package_versions
       - references
-      - requires_cve_description
       - resolved_dt
       - selected_cve_description
       - task_key
@@ -18273,10 +18268,6 @@ components:
         selected_cve_description:
           type: string
           readOnly: true
-        requires_cve_description:
-          type: string
-          readOnly: true
-          deprecated: true
         statement:
           type: string
         cwe_id:
@@ -18427,7 +18418,6 @@ components:
       - labels
       - package_versions
       - references
-      - requires_cve_description
       - resolved_dt
       - selected_cve_description
       - task_key
@@ -18856,10 +18846,6 @@ components:
         selected_cve_description:
           type: string
           readOnly: true
-        requires_cve_description:
-          type: string
-          readOnly: true
-          deprecated: true
         statement:
           type: string
         cwe_id:
@@ -19004,7 +18990,6 @@ components:
       - labels
       - package_versions
       - references
-      - requires_cve_description
       - selected_cve_description
       - task_key
       - team_id
