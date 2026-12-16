@@ -18208,7 +18208,6 @@ components:
         mitigation:
           type: string
         major_incident_state:
-          deprecated: true
           oneOf:
           - $ref: '#/components/schemas/MajorIncidentStateEnum'
           - $ref: '#/components/schemas/BlankEnum'
@@ -18300,7 +18299,6 @@ components:
         mitigation:
           type: string
         major_incident_state:
-          deprecated: true
           oneOf:
           - $ref: '#/components/schemas/MajorIncidentStateEnum'
           - $ref: '#/components/schemas/BlankEnum'

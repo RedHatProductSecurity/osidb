@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - The ps_component for Trackers is now a column, instead of a value in meta_attr (OSIDB-5960)
 
+### Fixed
+- remove the deprecate mark from still used `major_incident_state` flaw field
+
 ### Removed
 - remove the deprecated no-op workflow mutation endpoints
 - remove the deprecated errata filters and serializer field
