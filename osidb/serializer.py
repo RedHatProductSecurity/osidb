@@ -2371,7 +2371,6 @@ class FlawSerializer(
         "affects",
         "alias",
         "bz_datascore",
-        "bz_id",
         "checklists",
         "classification",
         "cwe",
@@ -2410,24 +2409,11 @@ class FlawSerializer(
     @extend_schema_field(
         {
             "type": "object",
-            "properties": {
-                **{key: {"type": "string"} for key in META_ATTR_KEYS if key != "bz_id"},
-                "bz_id": {
-                    "type": "string",
-                    "deprecated": True,
-                    "description": "Deprecated response alias for the top-level bz_id field.",
-                },
-            },
+            "properties": {key: {"type": "string"} for key in META_ATTR_KEYS},
         }
     )
     def get_meta_attr(self, obj):
-        meta_attr = dict(super().get_meta_attr(obj))
-        if obj.bz_id is not None and (
-            "bz_id" in self._include_meta_attr or "*" in self._include_meta_attr
-        ):
-            # Preserve the legacy response without modifying the stored metadata.
-            meta_attr["bz_id"] = str(obj.bz_id)
-        return meta_attr
+        return super().get_meta_attr(obj)
 
     def get_requires_cve_description(self, obj):
         return obj.FlawRequiresCVEDescription.NOVALUE

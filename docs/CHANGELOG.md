@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove the deprecated no-op workflow mutation endpoints
 - remove the deprecated errata filters and serializer field
 - remove the deprecated sync_to_bz tracker parameter
+- remove the deprecated bz_id meta_attr response alias
 
 ## [5.24.1] - 2026-12-10
 ### Added
