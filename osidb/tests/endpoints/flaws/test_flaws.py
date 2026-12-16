@@ -741,7 +741,9 @@ class TestEndpointsFlaws:
         assert response.json()["count"] == 1
         assert response.json()["results"][0]["uuid"] == str(flaw.uuid)
         assert response.json()["results"][0]["bz_id"] == 123456
-        assert response.json()["results"][0]["meta_attr"] == {"bz_id": "123456"}
+        # meta_attr reflects the actual stored metadata (no bz_id alias), even
+        # when the legacy metadata disagrees with the real bz_id field.
+        assert response.json()["results"][0]["meta_attr"] == meta_attr
         flaw.refresh_from_db()
         assert flaw.meta_attr == meta_attr
 
@@ -1238,7 +1240,7 @@ class TestEndpointsFlaws:
                 "include_meta_attr=test_key_1,test_key_2,bad_key",
                 {"test_key_1", "test_key_2"},
             ),
-            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)} | {"bz_id"}),
+            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)}),
         ],
     )
     def test_list_flaws_include_meta_attr(
@@ -1291,7 +1293,7 @@ class TestEndpointsFlaws:
             (
                 "include_meta_attr=*,affects.*,affects.tracker.*",
                 {
-                    "flaw": {f"test_key_{i}" for i in range(5)} | {"bz_id"},
+                    "flaw": {f"test_key_{i}" for i in range(5)},
                     "affect": {f"test_key_{i}" for i in range(5)},
                     "tracker": {f"test_key_{i}" for i in range(5)},
                 },
@@ -1351,7 +1353,7 @@ class TestEndpointsFlaws:
                 "include_meta_attr=test_key_1,test_key_2,bad_key",
                 {"test_key_1", "test_key_2"},
             ),
-            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)} | {"bz_id"}),
+            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)}),
         ],
     )
     def test_flaw_include_meta_attr(
@@ -1403,7 +1405,7 @@ class TestEndpointsFlaws:
             (
                 "include_meta_attr=*,affects.*,affects.tracker.*",
                 {
-                    "flaw": {f"test_key_{i}" for i in range(5)} | {"bz_id"},
+                    "flaw": {f"test_key_{i}" for i in range(5)},
                     "affect": {f"test_key_{i}" for i in range(5)},
                     "tracker": {f"test_key_{i}" for i in range(5)},
                 },

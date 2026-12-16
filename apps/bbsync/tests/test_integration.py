@@ -1013,7 +1013,9 @@ class TestBBSyncSaveIntegration:
         )
         assert response.status_code == 200
         assert response.json()["bz_id"] == 123
-        assert response.json()["meta_attr"] == {"bz_id": "123"}
+        # meta_attr reflects the stored metadata (no bz_id alias); the real id is
+        # exposed via the top-level bz_id field.
+        assert response.json()["meta_attr"] == {"bz_id": None}
         flaw.refresh_from_db()
         assert flaw.meta_attr["bz_id"] is None
 
