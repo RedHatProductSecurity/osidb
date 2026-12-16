@@ -3,16 +3,16 @@
 import pytest
 
 from apps.ace.osv_ranges import (
-    OsvPackageInfo,
+    PackageInfo,
+    entry_to_package_info,
     match_component_to_upstream,
-    osv_entry_to_package_info,
     resolve_fix_bounds,
 )
 
 pytestmark = pytest.mark.unit
 
 
-# ── osv_entry_to_package_info ─────────────────────────────────────────────────
+# ── entry_to_package_info ─────────────────────────────────────────────────
 
 
 def test_entry_to_package_info_basic():
@@ -28,7 +28,7 @@ def test_entry_to_package_info_basic():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.name == "Magick.NET-Q16-AnyCPU"
     assert info.ecosystem == "nuget"
     assert info.introduced == "0"
@@ -49,7 +49,7 @@ def test_entry_to_package_info_last_affected():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.introduced == "0.1.0"
     assert info.fixed == ""
     assert info.last_affected == "0.10.65"
@@ -69,7 +69,7 @@ def test_entry_to_package_info_git_range_skipped():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.introduced == ""
     assert info.fixed == ""
 
@@ -82,15 +82,15 @@ def test_entry_to_package_info_empty_ranges():
         "ranges": [],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.affected_range() is None
 
 
-# ── OsvPackageInfo.affected_range ─────────────────────────────────────────────
+# ── PackageInfo.affected_range ─────────────────────────────────────────────
 
 
 def test_affected_range_introduced_zero_fixed():
-    info = OsvPackageInfo(
+    info = PackageInfo(
         name="x",
         ecosystem="nuget",
         purl="",
@@ -102,7 +102,7 @@ def test_affected_range_introduced_zero_fixed():
 
 
 def test_affected_range_introduced_nonzero_fixed():
-    info = OsvPackageInfo(
+    info = PackageInfo(
         name="x",
         ecosystem="maven",
         purl="",
@@ -114,7 +114,7 @@ def test_affected_range_introduced_nonzero_fixed():
 
 
 def test_affected_range_last_affected():
-    info = OsvPackageInfo(
+    info = PackageInfo(
         name="x",
         ecosystem="pypi",
         purl="",
@@ -126,7 +126,7 @@ def test_affected_range_last_affected():
 
 
 def test_affected_range_no_events():
-    info = OsvPackageInfo(
+    info = PackageInfo(
         name="x", ecosystem="rpm", purl="", introduced="", fixed="", last_affected=""
     )
     assert info.affected_range() is None
@@ -135,8 +135,8 @@ def test_affected_range_no_events():
 # ── resolve_fix_bounds (RPM upper-bound policy, OSIDB-5953) ──────────────────
 
 
-def _pkg_info_from_events(events: list[dict], ranges=None) -> OsvPackageInfo:
-    return osv_entry_to_package_info(
+def _pkg_info_from_events(events: list[dict], ranges=None) -> PackageInfo:
+    return entry_to_package_info(
         {
             "purl": "pkg:generic/curl",
             "name": "curl",
@@ -272,7 +272,7 @@ def test_fix_bounds_last_affected_is_not_a_first_fixed():
 def test_fix_bounds_legacy_single_range_fields():
     """The legacy single-range fallback fields resolve like one group."""
     bounds = resolve_fix_bounds(
-        OsvPackageInfo(
+        PackageInfo(
             name="x",
             ecosystem="generic",
             purl="",
@@ -363,6 +363,35 @@ def test_match_by_name_case_insensitive():
     result = match_component_to_upstream("OpenSSL", _make_upstream_purls())
     assert result is not None
     assert result.name == "openssl"
+
+
+def _named_entry(name, fixed, product="", introduced="0"):
+    result = {
+        "name": name,
+        "ecosystem": "generic",
+        "ranges": [
+            {
+                "type": "ECOSYSTEM",
+                "events": [{"introduced": introduced}, {"fixed": fixed}],
+            }
+        ],
+        "versions": [],
+    }
+    if product:
+        result["product"] = product
+    return result
+
+
+def test_package_name_is_preferred_when_it_differs_from_product():
+    entries = [
+        _named_entry("libssl", "3.0.9", "openssl"),
+        _named_entry("openssl", "9.9.9"),
+    ]
+    result = match_component_to_upstream("openssl", entries)
+    assert result is not None
+    assert result.fixed == "9.9.9"
+    display_name = _named_entry("NGINX Open Source", "1.2.3")
+    assert match_component_to_upstream("nginx", [display_name]) is None
 
 
 def test_match_by_purl_name():
@@ -518,7 +547,7 @@ def test_entry_to_package_info_purl_less():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.name == "Kernel"
     assert info.ecosystem == "generic"
     assert info.purl == ""
@@ -554,7 +583,7 @@ def test_entry_disjoint_ranges_within_single_entry():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.affected_range() == ">= 2.15.0, < 2.18.6 || >= 2.19.0, < 2.21.1"
 
 
@@ -572,7 +601,7 @@ def test_entry_single_range_no_or_groups():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert len(info.range_groups) == 1
     assert info.affected_range() == "< 2.18.6"
 
@@ -688,7 +717,7 @@ def test_entry_introduced_only_no_fix():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.affected_range() == ">= 2.15.0"
 
 
@@ -749,7 +778,7 @@ def test_unbounded_range_group_not_filtered():
         ],
         "versions": [],
     }
-    info = osv_entry_to_package_info(entry)
+    info = entry_to_package_info(entry)
     assert info.affected_range() == ">= 0"
 
 
