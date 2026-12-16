@@ -687,9 +687,6 @@ class FlawFilter(
         issuer=FlawCVSS.CVSSIssuer.NIST, version=FlawCVSS.CVSSVersion.VERSION4
     )
 
-    team_id = CharFilter(field_name="team_id")
-    team_id__in = CharInFilter(field_name="team_id")
-
     def query_filter(self, queryset, name, value):
         return apply_search(queryset, value, schema=FlawQLSchema).distinct()
 
@@ -884,7 +881,6 @@ class FlawFilter(
         "statement",
         "cve_description",
         "title",
-        "team_id",  # TODO: deprecated, remove upon major release
     ] + list(Meta.fields.keys())
     order = DistinctOrderingFilter(fields=order_fields)
 
@@ -1179,7 +1175,6 @@ class FlawV1Filter(FlawFilter):
         "statement",
         "cve_description",
         "title",
-        "team_id",  # TODO: deprecated, remove upon major release
     ] + list(Meta.fields.keys())
     order = DistinctOrderingFilter(fields=order_fields)
 

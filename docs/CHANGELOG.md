@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove the deprecated sync_to_bz tracker parameter
 - remove the deprecated bz_id meta_attr response alias
 - remove the deprecated requires_cve_description flaw field
+- remove the deprecated group_key and team_id flaw fields
 
 ## [5.24.1] - 2026-12-10
 ### Added

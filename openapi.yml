@@ -3346,7 +3346,6 @@ paths:
             - -reported_dt
             - -source
             - -statement
-            - -team_id
             - -title
             - -unembargo_dt
             - -updated_dt
@@ -3388,7 +3387,6 @@ paths:
             - reported_dt
             - source
             - statement
-            - team_id
             - title
             - unembargo_dt
             - updated_dt
@@ -3818,19 +3816,6 @@ paths:
         name: statement__isempty
         schema:
           type: boolean
-      - in: query
-        name: team_id
-        schema:
-          type: string
-      - in: query
-        name: team_id__in
-        schema:
-          type: array
-          items:
-            type: string
-        description: Multiple values may be separated by commas.
-        explode: false
-        style: form
       - in: query
         name: title
         schema:
@@ -10893,7 +10878,6 @@ paths:
             - -resolved_dt
             - -source
             - -statement
-            - -team_id
             - -title
             - -unembargo_dt
             - -updated_dt
@@ -10953,7 +10937,6 @@ paths:
             - resolved_dt
             - source
             - statement
-            - team_id
             - title
             - unembargo_dt
             - updated_dt
@@ -11423,19 +11406,6 @@ paths:
         name: statement__isempty
         schema:
           type: boolean
-      - in: query
-        name: team_id
-        schema:
-          type: string
-      - in: query
-        name: team_id__in
-        schema:
-          type: array
-          items:
-            type: string
-        description: Multiple values may be separated by commas.
-        explode: false
-        style: form
       - in: query
         name: title
         schema:
@@ -17348,10 +17318,6 @@ components:
             state:
               type: string
           readOnly: true
-        group_key:
-          type: string
-          readOnly: true
-          deprecated: true
         owner:
           type: string
           maxLength: 60
@@ -17360,10 +17326,6 @@ components:
           - string
           - 'null'
           readOnly: true
-        team_id:
-          type: string
-          readOnly: true
-          deprecated: true
         resolved_dt:
           type:
           - string
@@ -17387,14 +17349,12 @@ components:
       - created_dt
       - cvss_scores
       - embargoed
-      - group_key
       - labels
       - package_versions
       - references
       - resolved_dt
       - selected_cve_description
       - task_key
-      - team_id
       - title
       - trackers
       - updated_dt
@@ -18375,10 +18335,6 @@ components:
             state:
               type: string
           readOnly: true
-        group_key:
-          type: string
-          readOnly: true
-          deprecated: true
         owner:
           type: string
           maxLength: 60
@@ -18387,10 +18343,6 @@ components:
           - string
           - 'null'
           readOnly: true
-        team_id:
-          type: string
-          readOnly: true
-          deprecated: true
         resolved_dt:
           type:
           - string
@@ -18414,14 +18366,12 @@ components:
       - created_dt
       - cvss_scores
       - embargoed
-      - group_key
       - labels
       - package_versions
       - references
       - resolved_dt
       - selected_cve_description
       - task_key
-      - team_id
       - title
       - trackers
       - updated_dt
@@ -18953,10 +18903,6 @@ components:
             state:
               type: string
           readOnly: true
-        group_key:
-          type: string
-          readOnly: true
-          deprecated: true
         owner:
           type: string
           maxLength: 60
@@ -18965,10 +18911,6 @@ components:
           - string
           - 'null'
           readOnly: true
-        team_id:
-          type: string
-          readOnly: true
-          deprecated: true
         alerts:
           type: array
           items:
@@ -18986,13 +18928,11 @@ components:
       - created_dt
       - cvss_scores
       - embargoed
-      - group_key
       - labels
       - package_versions
       - references
       - selected_cve_description
       - task_key
-      - team_id
       - title
       - trackers
       - updated_dt
