@@ -21048,11 +21048,6 @@ components:
           format: date-time
           description: The updated_dt timestamp attribute is mandatory on update as
             it is used to detect mit-air collisions.
-        sync_to_bz:
-          type: boolean
-          writeOnly: true
-          description: Accepted for backwards compatibility; has no effect.
-          deprecated: true
       required:
       - affects
       - embargoed
@@ -21097,11 +21092,6 @@ components:
           format: date-time
           description: The updated_dt timestamp attribute is mandatory on update as
             it is used to detect mit-air collisions.
-        sync_to_bz:
-          type: boolean
-          writeOnly: true
-          description: Accepted for backwards compatibility; has no effect.
-          deprecated: true
       required:
       - affects
       - embargoed

@@ -268,20 +268,6 @@ class TrackingMixinSerializer(serializers.ModelSerializer):
         abstract = True
 
 
-class SyncToBzBulkEnablementMixinSerializer(serializers.ModelSerializer):
-    """Accept the deprecated sync_to_bz parameter for tracker bulk actions."""
-
-    sync_to_bz = serializers.BooleanField(
-        required=False,
-        write_only=True,
-        help_text="Accepted for backwards compatibility; has no effect.",
-    )
-
-    class Meta:
-        fields = ["sync_to_bz"]
-        abstract = True
-
-
 class BaseSerializer(serializers.ModelSerializer):
     """
     base serializer class which should be inherited by every serializer
@@ -606,7 +592,6 @@ class HistoryMixinSerializer(serializers.ModelSerializer):
         fields = ["history"]
 
 
-@extend_schema_serializer(deprecate_fields=["sync_to_bz"])
 class TrackerSerializer(
     ACLMixinSerializer,
     AlertMixinSerializer,
@@ -615,7 +600,6 @@ class TrackerSerializer(
     IncludeMetaAttrMixin,
     JiraAPIKeyMixin,
     TrackingMixinSerializer,
-    SyncToBzBulkEnablementMixinSerializer,
 ):
     """Tracker serializer"""
 
@@ -672,7 +656,6 @@ class TrackerSerializer(
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
             + TrackingMixinSerializer.Meta.fields
-            + SyncToBzBulkEnablementMixinSerializer.Meta.fields
         )
         read_only_fields = [
             "external_system_id",
@@ -730,7 +713,6 @@ class TrackerSerializer(
 
         affects = validated_data.pop("affects", [])
         self._check_existing_trackers(affects)
-        validated_data.pop("sync_to_bz", None)
         tracker = self.Meta.model(**validated_data)
 
         #########################
@@ -803,7 +785,6 @@ class TrackerSerializer(
         # 2) pre-update actions #
         #########################
 
-        validated_data.pop("sync_to_bz", None)
         old_affects = set(tracker.affects.all())
         new_affects = set(validated_data.pop("affects", []))
 
