@@ -130,33 +130,12 @@ Note that your `.env` file contains secrets you should not share. Make sure that
 
 ### Image registries
 
-Before starting osidb the first time, or when updating to newer images, you need to log in to registries.
-
-Log in to **registry.redhat.io** using [customer portal](https://access.redhat.com) credentials
-```
-> podman login registry.redhat.io
-Username: yourusername
-Password: ************
-```
-
-Log in to **quay.io** using [Quay](https://quay.io) credentials
-```
-> podman login quay.io
-Username: yourusername
-Password: ************
-```
-
-Optional: Log in to **docker.io** for higher image pull limit
+Registry login is not required for the development environment. Optionally, log
+in to **docker.io** for a higher image pull limit:
 ```
 > podman login docker.io
 Username: yourusername
 Password: ************
-```
-
-To check that you are logged in, run and see whether "OK" is printed:
-
-```bash
-$ make check-reg && echo OK
 ```
 
 ### Set up development environment
