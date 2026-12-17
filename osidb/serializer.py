@@ -5,10 +5,8 @@ serialize flaw model
 import logging
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Tuple, Type
+from typing import Dict, List, Tuple
 
-import pghistory
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import BadRequest, ValidationError
@@ -268,20 +266,6 @@ class TrackingMixinSerializer(serializers.ModelSerializer):
         abstract = True
 
 
-class SyncToBzBulkEnablementMixinSerializer(serializers.ModelSerializer):
-    """Accept the deprecated sync_to_bz parameter for tracker bulk actions."""
-
-    sync_to_bz = serializers.BooleanField(
-        required=False,
-        write_only=True,
-        help_text="Accepted for backwards compatibility; has no effect.",
-    )
-
-    class Meta:
-        fields = ["sync_to_bz"]
-        abstract = True
-
-
 class BaseSerializer(serializers.ModelSerializer):
     """
     base serializer class which should be inherited by every serializer
@@ -513,100 +497,6 @@ class AuditSerializer(serializers.ModelSerializer):
         ]
 
 
-class HistoricalEventSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Events
-        fields = [
-            "pgh_created_at",
-            "pgh_slug",
-            "pgh_label",
-            "pgh_context",
-            "pgh_diff",
-        ]
-
-    def to_representation(self, instance):
-        representation = super().to_representation(instance)
-        if (
-            isinstance(representation["pgh_diff"], dict)
-            and "last_validated_dt" in representation["pgh_diff"]
-        ):
-            representation["pgh_diff"].pop("last_validated_dt")
-        return representation
-
-
-@dataclass(frozen=True)
-class HistoryRelation:
-    field_name: str
-    serializer_class: Type[serializers.Serializer]
-    accessor: Callable[[Any], Iterable[Any]]
-
-
-class HistoryMixinSerializer(serializers.ModelSerializer):
-    history_relations: Tuple[HistoryRelation, ...] = ()
-    history = serializers.SerializerMethodField()
-
-    @classmethod
-    def get_history_model(cls):
-        return cls.Meta.model
-
-    @classmethod
-    def get_history_relations(cls):
-        return cls.history_relations
-
-    def __init__(self, *args, **kwargs):
-        # Instantiate the superclass normally
-        super().__init__(*args, **kwargs)
-
-        request = self.context.get("request")
-        include_history_param = None
-        # Get include history from request
-        if request:
-            include_history_param = request.query_params.get("include_history")
-        else:
-            include_history_param = self.context.get("include_history")
-
-        if include_history_param is None:
-            self.fields.pop("history", None)
-
-    @extend_schema_field(HistoricalEventSerializer(many=True, read_only=True))
-    def get_history(self, obj):
-        """
-        Retrieves history from the context cache for O(1) access,
-        or falls back to the N+1 query.
-        """
-        history_cache = self.context.get("history_cache")
-
-        if history_cache is not None:
-            # Construct the key based on the object's model name and PK
-            model_name = obj._meta.object_name
-            app_name = obj._meta.app_label
-            key = f"{app_name}.{model_name}:{obj.pk}"
-
-            history_queryset = history_cache.get(key, [])
-        else:
-            # Fallback for single-instance endpoints or missing context (N+1 query)
-            history_queryset = pghistory.models.Events.objects.tracks(obj)
-
-        serializer = HistoricalEventSerializer(
-            instance=history_queryset, many=True, read_only=True
-        )
-        return [
-            event
-            for event in serializer.data
-            # filter out update events with empty diff as they originally
-            # contained only non-user-relevant changes filtered out already
-            if event["pgh_label"] != "update" or event["pgh_diff"]
-        ]
-
-    class Meta:
-        """filter fields"""
-
-        model = Events
-        abstract = True
-        fields = ["history"]
-
-
-@extend_schema_serializer(deprecate_fields=["sync_to_bz"])
 class TrackerSerializer(
     ACLMixinSerializer,
     AlertMixinSerializer,
@@ -615,7 +505,6 @@ class TrackerSerializer(
     IncludeMetaAttrMixin,
     JiraAPIKeyMixin,
     TrackingMixinSerializer,
-    SyncToBzBulkEnablementMixinSerializer,
 ):
     """Tracker serializer"""
 
@@ -637,31 +526,8 @@ class TrackerSerializer(
         "status",
         "resolved_dt",
     )
-    errata = serializers.SerializerMethodField()
     meta_attr = serializers.SerializerMethodField()
     cve_id = serializers.CharField(allow_blank=True, read_only=True)
-
-    @extend_schema_field(
-        {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "et_id": {"type": "integer"},
-                    "advisory_name": {"type": "string"},
-                    "shipped_dt": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": True,
-                    },
-                    "created_dt": {"type": "string", "format": "date-time"},
-                    "updated_dt": {"type": "string", "format": "date-time"},
-                },
-            },
-        }
-    )
-    def get_errata(self, obj):
-        return []
 
     @extend_schema_field(
         {
@@ -680,7 +546,6 @@ class TrackerSerializer(
             [
                 "affects",
                 "cve_id",
-                "errata",
                 "external_system_id",
                 "meta_attr",
                 "ps_update_stream",
@@ -696,7 +561,6 @@ class TrackerSerializer(
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
             + TrackingMixinSerializer.Meta.fields
-            + SyncToBzBulkEnablementMixinSerializer.Meta.fields
         )
         read_only_fields = [
             "external_system_id",
@@ -754,7 +618,6 @@ class TrackerSerializer(
 
         affects = validated_data.pop("affects", [])
         self._check_existing_trackers(affects)
-        validated_data.pop("sync_to_bz", None)
         tracker = self.Meta.model(**validated_data)
 
         #########################
@@ -827,7 +690,6 @@ class TrackerSerializer(
         # 2) pre-update actions #
         #########################
 
-        validated_data.pop("sync_to_bz", None)
         old_affects = set(tracker.affects.all())
         new_affects = set(validated_data.pop("affects", []))
 
@@ -1119,7 +981,6 @@ class AffectSerializer(
     IncludeExcludeFieldsMixin,
     IncludeMetaAttrMixin,
     JiraAPIKeyMixin,
-    HistoryMixinSerializer,
 ):
     """Affect serializer"""
 
@@ -1185,8 +1046,6 @@ class AffectSerializer(
             "exclude_fields": self._next_level_exclude_fields.get("tracker", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("tracker", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         serializer = TrackerSerializer(
             instance=obj.tracker, read_only=True, context=context
@@ -1228,7 +1087,6 @@ class AffectSerializer(
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
             + TrackingMixinSerializer.Meta.fields
-            + HistoryMixinSerializer.Meta.fields
         )
 
     def update(self, new_affect, validated_data):
@@ -1376,7 +1234,6 @@ class AffectV1Serializer(
     TrackingMixinSerializer,
     IncludeExcludeFieldsMixin,
     IncludeMetaAttrMixin,
-    HistoryMixinSerializer,
 ):
     """Read-only serializer for the AffectV1 database view."""
 
@@ -1424,8 +1281,6 @@ class AffectV1Serializer(
             "exclude_fields": self._next_level_exclude_fields.get("trackers", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("trackers", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         serializer = TrackerV1Serializer(
             instance=obj.trackers.all(), many=True, read_only=True, context=context
@@ -1476,7 +1331,6 @@ class AffectV1Serializer(
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
             + TrackingMixinSerializer.Meta.fields
-            + HistoryMixinSerializer.Meta.fields
         )
 
 
@@ -2045,13 +1899,6 @@ class FlawCVSSV2PostSerializer(FlawCVSSV2Serializer): ...
 class FlawCVSSV2PutSerializer(FlawCVSSV2Serializer): ...
 
 
-class LabelDefinitionSerializer(serializers.Serializer):
-    """Serializer for label definition registry entries."""
-
-    name = serializers.CharField(max_length=255)
-    type = serializers.CharField(read_only=True)
-
-
 def _copy_parent_flaw_acls(validated_data):
     """
     Copy acl_read/acl_write from the parent Flaw into validated_data when
@@ -2192,18 +2039,6 @@ class FlawCollaboratorSerializer(TrackingMixinSerializer):
             instance.flaw.tasksync_bu_label_owners()
 
         return instance
-
-
-@extend_schema_serializer(exclude_fields=["flaw", "relevant"])
-class FlawCollaboratorPostSerializer(FlawCollaboratorSerializer):
-    type = serializers.ChoiceField(
-        choices=[
-            c
-            for c in FlawLabel.LabelType.choices
-            if c[0] != FlawLabel.LabelType.PRODUCT_FAMILY
-        ],
-        default=FlawLabel.LabelType.CONTEXT_BASED,
-    )
 
 
 class FlawLabelSerializer(TrackingMixinSerializer):
@@ -2371,9 +2206,6 @@ class FlawLabelPutSerializer(FlawLabelSerializer):
     )
 
 
-@extend_schema_serializer(
-    deprecate_fields=["group_key", "team_id", "requires_cve_description"]
-)
 class FlawSerializer(
     ACLMixinSerializer,
     BugzillaSyncMixinSerializer,
@@ -2383,7 +2215,6 @@ class FlawSerializer(
     IncludeExcludeFieldsMixin,
     IncludeMetaAttrMixin,
     AlertMixinSerializer,
-    HistoryMixinSerializer,
 ):
     """serialize flaw model"""
 
@@ -2391,14 +2222,6 @@ class FlawSerializer(
         help_text=(
             "The embargoed boolean attribute is technically read-only as it just indirectly "
             "modifies the ACLs but is mandatory as it controls the access to the resource."
-        ),
-    )
-
-    history_relations = (
-        HistoryRelation(
-            field_name="affects",
-            serializer_class=AffectSerializer,
-            accessor=lambda flaw: flaw.affects.all(),
         ),
     )
 
@@ -2414,7 +2237,6 @@ class FlawSerializer(
         "affects",
         "alias",
         "bz_datascore",
-        "bz_id",
         "checklists",
         "classification",
         "cwe",
@@ -2443,7 +2265,6 @@ class FlawSerializer(
     package_versions = PackageSerializer(many=True, read_only=True)
     upstream_data = UpstreamDataSerializer(many=True, read_only=True)
 
-    requires_cve_description = serializers.SerializerMethodField()
     selected_cve_description = serializers.ReadOnlyField()
 
     labels = FlawLabelSerializer(many=True, required=False, read_only=True)
@@ -2453,27 +2274,11 @@ class FlawSerializer(
     @extend_schema_field(
         {
             "type": "object",
-            "properties": {
-                **{key: {"type": "string"} for key in META_ATTR_KEYS if key != "bz_id"},
-                "bz_id": {
-                    "type": "string",
-                    "deprecated": True,
-                    "description": "Deprecated response alias for the top-level bz_id field.",
-                },
-            },
+            "properties": {key: {"type": "string"} for key in META_ATTR_KEYS},
         }
     )
     def get_meta_attr(self, obj):
-        meta_attr = dict(super().get_meta_attr(obj))
-        if obj.bz_id is not None and (
-            "bz_id" in self._include_meta_attr or "*" in self._include_meta_attr
-        ):
-            # Preserve the legacy response without modifying the stored metadata.
-            meta_attr["bz_id"] = str(obj.bz_id)
-        return meta_attr
-
-    def get_requires_cve_description(self, obj):
-        return obj.FlawRequiresCVEDescription.NOVALUE
+        return super().get_meta_attr(obj)
 
     @extend_schema_field(AffectSerializer(many=True))
     def get_affects(self, obj):
@@ -2485,8 +2290,6 @@ class FlawSerializer(
             "exclude_fields": self._next_level_exclude_fields.get("affects", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("affects", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         request = self.context.get("request")
         if request:
@@ -2496,11 +2299,6 @@ class FlawSerializer(
                 affects = affects.filter(
                     tracker__external_system_id__in=tracker_ids.split(",")
                 )
-
-            # If we have requested history on Flaw, then apply it to affects as well
-            include_history = request.query_params.get("include_history")
-            if include_history:
-                context["include_history"] = include_history
 
         serializer = AffectSerializer(
             instance=affects, many=True, read_only=True, context=context
@@ -2524,7 +2322,6 @@ class FlawSerializer(
                 "comment_zero",
                 "cve_description",
                 "selected_cve_description",
-                "requires_cve_description",
                 "statement",
                 "cwe_id",
                 "unembargo_dt",
@@ -2550,7 +2347,6 @@ class FlawSerializer(
             + TrackingMixinSerializer.Meta.fields
             + WorkflowModelSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
-            + HistoryMixinSerializer.Meta.fields
         )
         read_only_fields = ["assist_meta", "bz_id"]
 
@@ -2739,29 +2535,13 @@ class FlawSerializer(
             )
 
 
-@extend_schema_serializer(
-    exclude_fields=["updated_dt"],
-    deprecate_fields=[
-        "major_incident_state",
-        "group_key",
-        "team_id",
-        "requires_cve_description",
-    ],
-)
+@extend_schema_serializer(exclude_fields=["updated_dt"])
 class FlawPostSerializer(FlawSerializer):
     # extra serializer for POST request as there is no last update
     # timestamp but we need to make the field mandatory otherwise
     pass
 
 
-@extend_schema_serializer(
-    deprecate_fields=[
-        "major_incident_state",
-        "group_key",
-        "team_id",
-        "requires_cve_description",
-    ],
-)
 class FlawPutSerializer(FlawSerializer):
     pass
 
@@ -2781,14 +2561,6 @@ class FlawV1Serializer(FlawSerializer):
     class Meta(FlawSerializer.Meta):
         fields = [f for f in FlawSerializer.Meta.fields if f not in V2_ONLY_FLAW_FIELDS]
 
-    history_relations = (
-        HistoryRelation(
-            field_name="affects",
-            serializer_class=AffectV1Serializer,
-            accessor=lambda flaw: AffectV1.objects.filter(flaw=flaw),
-        ),
-    )
-
     @extend_schema_field(AffectV1Serializer(many=True))
     def get_affects(self, obj):
         # Query the AffectV1 read-only model instead of the original Affect model.
@@ -2799,8 +2571,6 @@ class FlawV1Serializer(FlawSerializer):
             "exclude_fields": self._next_level_exclude_fields.get("affects", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("affects", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         request = self.context.get("request")
         if request:
@@ -2815,10 +2585,6 @@ class FlawV1Serializer(FlawSerializer):
                     .values_list("uuid", flat=True)
                     .distinct()
                 )
-
-            # If we have requested history on Flaw, then apply it to affects as well
-            if request.query_params.get("include_history"):
-                context["include_history"] = request.query_params.get("include_history")
 
         # Materialize affect list so we don't re-run the query
         affects = list(affects_v1)
@@ -3006,11 +2772,6 @@ class IntegrationTokenPatchSerializer(serializers.Serializer):
                 "At least one third-party integration token must be provided"
             )
         return attrs
-
-
-class IncidentRequestSerializer(serializers.Serializer):
-    comment = serializers.CharField(write_only=True)
-    kind = serializers.ChoiceField(choices=Flaw.FlawMajorIncident.request_states())
 
 
 # AI-Generated: GPT-5.2

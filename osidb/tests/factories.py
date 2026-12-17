@@ -90,18 +90,6 @@ class FlawFactory(BaseFactory):
             )
         )
 
-        not_mi_with_cve_description = factory.Faker(
-            "random_element", elements=list(Flaw.FlawRequiresCVEDescription)
-        )
-
-        not_mi_without_cve_description = factory.Faker(
-            "random_element",
-            elements=[
-                Flaw.FlawRequiresCVEDescription.NOVALUE,
-                Flaw.FlawRequiresCVEDescription.REJECTED,
-            ],
-        )
-
     cve_id = factory.sequence(lambda n: f"CVE-2020-1000{n}")
     cwe_id = factory.Faker("random_element", elements=["CWE-1", ""])
     created_dt = factory.Faker("date_time", tzinfo=UTC)

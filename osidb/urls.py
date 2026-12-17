@@ -6,12 +6,6 @@ from django.urls import include, path, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework import routers
 
-from apps.workflows.api import (
-    PromoteWorkflow,
-    RejectWorkflow,
-    ResetWorkflow,
-    RevertWorkflow,
-)
 from osidb.helpers import get_execution_env
 
 from .api_views import (
@@ -26,16 +20,13 @@ from .api_views import (
     FlawCVSSV2View,
     FlawCVSSView,
     FlawIntrospectionView,
-    FlawLabelV1View,
     FlawLabelView,
     FlawPackageVersionView,
     FlawReferenceView,
     FlawSuggestionsView,
     FlawV1View,
     FlawView,
-    IncidentRequestView,
     JiraStageForwarderView,
-    LabelView,
     ManifestView,
     StatusView,
     SyncManagerViewSet,
@@ -71,12 +62,6 @@ router.register(
     FlawReferenceView,
     basename="flawreferences",
 )
-router.register(
-    r"flaws/(?P<flaw_id>[^/.]+)/labels",
-    FlawLabelV1View,
-    basename="flawlabels",
-)
-router.register("labels", LabelView, basename="labels")
 router.register(r"affects", AffectV1View)
 router.register(
     r"affects/(?P<affect_id>[^/.]+)/cvss_scores", AffectCVSSView, basename="affectcvss"
@@ -112,26 +97,6 @@ urlpatterns = [
         rf"^api/{OSIDB_API_VERSION}/available-flaws/(?P<cve_id>[^/.]+)",
         flaw_available,
         name="flawavailable",
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/promote$",
-        PromoteWorkflow.as_view(),
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/revert$",
-        RevertWorkflow.as_view(),
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/reset$",
-        ResetWorkflow.as_view(),
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/reject$",
-        RejectWorkflow.as_view(),
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/incident-requests$",
-        IncidentRequestView.as_view(),
     ),
     path(f"api/{OSIDB_API_VERSION}/status", StatusView.as_view()),
     path(f"api/{OSIDB_API_VERSION}/manifest", ManifestView.as_view()),

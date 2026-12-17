@@ -1568,11 +1568,9 @@ class TestFlawValidators:
         AffectFactory(flaw=flaw)
 
         assert flaw.save() is None
-        assert flaw.requires_cve_description == Flaw.FlawRequiresCVEDescription.NOVALUE
 
         flaw.cve_description = "cve_description"
-        flaw.save()
-        assert flaw.requires_cve_description == Flaw.FlawRequiresCVEDescription.NOVALUE
+        assert flaw.save() is None
 
     @pytest.mark.parametrize(
         "source",

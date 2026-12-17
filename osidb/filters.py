@@ -348,15 +348,6 @@ class DistinctFilterSet(OSIDBFilterSet):
                     filter_.distinct = True
 
 
-DEPRECATED_ORDER_FIELDS = frozenset(
-    {
-        "affects__tracker__errata__advisory_name",
-        "affects__tracker__errata__et_id",
-        "affects__tracker__errata__shipped_dt",
-    }
-)
-
-
 class DistinctOrderingFilter(OrderingFilter):
     """
     Custom OrderingFilter that prevents duplicate results when ordering by related fields.
@@ -382,9 +373,6 @@ class DistinctOrderingFilter(OrderingFilter):
 
             is_descending = field_name.startswith("-")
             base_field_name = field_name[1:] if is_descending else field_name
-
-            if base_field_name in DEPRECATED_ORDER_FIELDS:
-                continue
 
             if "__" in base_field_name:
                 aggregation_func = Max if is_descending else Min
@@ -667,40 +655,6 @@ class FlawFilter(
     affects__tracker__visibility = ChoiceFilter(
         field_name="affects__tracker__visibility", choices=ACLMixinVisibility.choices
     )
-    # Deprecated errata filters — preserved for API compatibility, always return no results
-    affects__tracker__errata__advisory_name = CharFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__advisory_name__in = CharInFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__et_id = NumberFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt = DateTimeFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt__lt = DateTimeFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt__gt = DateTimeFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt__lte = DateTimeFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt__gte = DateTimeFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt__date = DateFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt__date__lte = DateFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
-    affects__tracker__errata__shipped_dt__date__gte = DateFilter(
-        method="affect_tracker_errata_noop_filter"
-    )
     cvss_scores__cvss_version = CharFilter(field_name="cvss_scores__version")
     flaw_has_no_non_community_affects_trackers = BooleanFilter(
         method="flaw_has_no_non_community_affects_trackers_filter"
@@ -732,9 +686,6 @@ class FlawFilter(
     cvss4_nist__isempty = EmptyCvssFilter(
         issuer=FlawCVSS.CVSSIssuer.NIST, version=FlawCVSS.CVSSVersion.VERSION4
     )
-
-    team_id = CharFilter(field_name="team_id")
-    team_id__in = CharInFilter(field_name="team_id")
 
     def query_filter(self, queryset, name, value):
         return apply_search(queryset, value, schema=FlawQLSchema).distinct()
@@ -806,10 +757,6 @@ class FlawFilter(
         ).filter(components_ci__contains=value)
 
         return queryset
-
-    def affect_tracker_errata_noop_filter(self, queryset, name, value):
-        # Errata functionality removed — filter is preserved for API compatibility
-        return queryset.none()
 
     class Meta:
         """
@@ -927,19 +874,14 @@ class FlawFilter(
             "references__uuid": ["exact"],
         }
 
-    order_fields = (
-        [
-            "cve_id",
-            "embargoed",
-            "comment_zero",
-            "statement",
-            "cve_description",
-            "title",
-            "team_id",  # TODO: deprecated, remove upon major release
-        ]
-        + list(Meta.fields.keys())
-        + list(DEPRECATED_ORDER_FIELDS)
-    )
+    order_fields = [
+        "cve_id",
+        "embargoed",
+        "comment_zero",
+        "statement",
+        "cve_description",
+        "title",
+    ] + list(Meta.fields.keys())
     order = DistinctOrderingFilter(fields=order_fields)
 
     def aegis_processed_filter(self, queryset, name, value):
@@ -1062,37 +1004,6 @@ class FlawV1Filter(FlawFilter):
         "affect_trackers_datetime_filter"
     )
 
-    affects__trackers__errata__advisory_name = CharFilter(
-        method="affect_trackers_errata_filter"
-    )
-    affects__trackers__errata__et_id = NumberFilter(
-        method="affect_trackers_errata_filter"
-    )
-    affects__trackers__errata__shipped_dt = DateTimeFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-    affects__trackers__errata__shipped_dt__lt = DateTimeFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-    affects__trackers__errata__shipped_dt__gt = DateTimeFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-    affects__trackers__errata__shipped_dt__lte = DateTimeFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-    affects__trackers__errata__shipped_dt__gte = DateTimeFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-    affects__trackers__errata__shipped_dt__date = DateFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-    affects__trackers__errata__shipped_dt__date__lte = DateFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-    affects__trackers__errata__shipped_dt__date__gte = DateFilter(
-        method="affect_trackers_errata_datetime_filter"
-    )
-
     changed_after = DateTimeFilter(
         field_name="updated_dt", method="changed_after_filter"
     )
@@ -1139,14 +1050,6 @@ class FlawV1Filter(FlawFilter):
         key = name.replace("affects__trackers__", "")
         flaw_ids = self._get_flaw_ids_by_tracker({key: value})
         return queryset.filter(uuid__in=flaw_ids)
-
-    def affect_trackers_errata_filter(self, queryset, name, value):
-        # Errata functionality removed — filter is preserved for API compatibility
-        return queryset.none()
-
-    def affect_trackers_errata_datetime_filter(self, queryset, name, value):
-        # Errata functionality removed — filter is preserved for API compatibility
-        return queryset.none()
 
     def tracker_ids_filter(self, queryset, name, value):
         flaw_ids = (
@@ -1264,20 +1167,15 @@ class FlawV1Filter(FlawFilter):
             "references__uuid": ["exact"],
         }
 
-    order_fields = (
-        [
-            "bz_id",
-            "cve_id",
-            "embargoed",
-            "comment_zero",
-            "statement",
-            "cve_description",
-            "title",
-            "team_id",  # TODO: deprecated, remove upon major release
-        ]
-        + list(Meta.fields.keys())
-        + list(DEPRECATED_ORDER_FIELDS)
-    )
+    order_fields = [
+        "bz_id",
+        "cve_id",
+        "embargoed",
+        "comment_zero",
+        "statement",
+        "cve_description",
+        "title",
+    ] + list(Meta.fields.keys())
     order = DistinctOrderingFilter(fields=order_fields)
 
 

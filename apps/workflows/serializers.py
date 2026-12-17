@@ -2,7 +2,7 @@
 Workflows models serializers
 """
 
-from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import Check, Condition
@@ -235,7 +235,6 @@ class ClassificationResponseSerializer(serializers.Serializer):
     )
 
 
-@extend_schema_serializer(deprecate_fields=["group_key", "team_id"])
 class WorkflowModelSerializer(serializers.ModelSerializer):
     classification = serializers.SerializerMethodField()
     task_key = serializers.CharField(read_only=True, allow_null=True)
@@ -245,10 +244,8 @@ class WorkflowModelSerializer(serializers.ModelSerializer):
         model = WorkflowModel
         fields = [
             "classification",
-            "group_key",
             "owner",
             "task_key",
-            "team_id",
             "resolved_dt",
         ]
         abstract = True

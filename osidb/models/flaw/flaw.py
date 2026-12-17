@@ -36,7 +36,6 @@ from apps.workflows.workflow import (
 )
 from collectors.bzimport.constants import FLAW_PLACEHOLDER_KEYWORD
 from osidb.constants import CVSS3_SEVERITY_SCALE, OSIDB_API_VERSION
-from osidb.helpers import deprecate_field
 from osidb.mixins import (
     ACLMixin,
     Alert,
@@ -178,14 +177,6 @@ class Flaw(
         MINOR_INCIDENT_REJECTED = "MINOR_INCIDENT_REJECTED"
         MINOR_INCIDENT_APPROVED = "MINOR_INCIDENT_APPROVED"
 
-        @classmethod
-        def request_states(cls) -> list[Flaw.FlawMajorIncident]:
-            return [
-                cls.MAJOR_INCIDENT_REQUESTED,
-                cls.EXPLOITS_KEV_REQUESTED,
-                cls.MINOR_INCIDENT_REQUESTED,
-            ]
-
     class FlawNistCvssValidation(models.TextChoices):
         """
         This flag determines the status of feedback loop between NIST and RH
@@ -201,27 +192,6 @@ class Flaw(
         * (-) "REJECTED": CVSSv3 rescore request feedback loop between NIST and
               RH was closed and NIST rejected the request or accepted it only
               partially so the NVD CVSSv3 score is still above or equal 7.0.
-        """
-
-        NOVALUE = ""
-        REQUESTED = "REQUESTED"
-        APPROVED = "APPROVED"
-        REJECTED = "REJECTED"
-
-    class FlawRequiresCVEDescription(models.TextChoices):
-        """
-        DEPRECATED: This field is deprecated and will be removed in a future release.
-
-        Stores cve_description state from the requires_doc_text flag in BZ.
-
-        The flag states have the following meaning:
-
-        * ( ) "" (no value): cve_description was not filled in
-        * (?) "REQUESTED": cve_description was filled in and a review was requested;
-              this includes also the "+" state set by "bugzilla@redhat.com"
-        * (+) "APPROVED" (set by PS member): cve_description was reviewed and approved;
-              this is the only state where cve_description is propagated to the flaw's CVE page
-        * (-) "REJECTED": cve_description is not required for this flaw
         """
 
         NOVALUE = ""
@@ -252,13 +222,6 @@ class Flaw(
 
     # from cveorg collector
     mitre_cve_description = models.TextField(blank=True)
-
-    requires_cve_description = deprecate_field(
-        models.CharField(
-            choices=FlawRequiresCVEDescription.choices, max_length=20, blank=True
-        ),
-        return_instead=lambda obj: obj.FlawRequiresCVEDescription.NOVALUE,
-    )
 
     # if redhat cve-id then this is required
     # eventually should compose up from affects

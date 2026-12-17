@@ -7,7 +7,6 @@ from collections import defaultdict
 from copy import copy
 from datetime import datetime, timedelta
 from importlib.metadata import distributions
-from types import SimpleNamespace
 from typing import Any, Type, cast
 from urllib.parse import urljoin, urlparse
 from uuid import UUID, uuid4
@@ -39,11 +38,9 @@ from drf_spectacular.utils import (
 from jira import JIRAError
 from packageurl import PackageURL
 from packaging.utils import canonicalize_name
-from pghistory.models import Events
 from rest_framework import serializers as drf_serializers
 from rest_framework import status
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.mixins import ListModelMixin
 from rest_framework.permissions import AllowAny, IsAuthenticatedOrReadOnly
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -58,7 +55,6 @@ from rest_framework.utils.urls import remove_query_param, replace_query_param
 from rest_framework.validators import UniqueTogetherValidator
 from rest_framework.views import APIView
 from rest_framework.viewsets import (
-    GenericViewSet,
     ModelViewSet,
     ReadOnlyModelViewSet,
     ViewSet,
@@ -80,11 +76,9 @@ from osidb.models import (
     AffectCVSS,
     AffectV1,
     BULabel,
-    CollaboratorLabelDefinition,
     Flaw,
     FlawLabel,
     ProductFamilyLabel,
-    ProductFamilyLabelDefinition,
     PsModule,
     PsUpdateStream,
     Tracker,
@@ -99,7 +93,6 @@ from osidb.models.audit_history import (
 from osidb.models.audit_history import (
     pgh_diff as build_pgh_diff,
 )
-from osidb.models.flaw.comment import FlawComment
 from osidb.models.flaw.cvss import FlawCVSS
 from osidb.sync_manager import SyncManager
 
@@ -141,8 +134,6 @@ from .serializer import (
     FlawAcknowledgmentPostSerializer,
     FlawAcknowledgmentPutSerializer,
     FlawAcknowledgmentSerializer,
-    FlawCollaboratorPostSerializer,
-    FlawCollaboratorSerializer,
     FlawCommentPostSerializer,
     FlawCommentSerializer,
     FlawCVSSPostSerializer,
@@ -164,11 +155,8 @@ from .serializer import (
     FlawReferenceSerializer,
     FlawSerializer,
     FlawV1Serializer,
-    HistoryMixinSerializer,
-    IncidentRequestSerializer,
     IntegrationTokenGetSerializer,
     IntegrationTokenPatchSerializer,
-    LabelDefinitionSerializer,
     SyncManagerSerializer,
     TrackerPostSerializer,
     TrackerSerializer,
@@ -408,20 +396,6 @@ exclude_fields_param = OpenApiParameter(
     ),
 )
 
-include_history_param = OpenApiParameter(
-    "include_history",
-    type=bool,
-    required=False,
-    location=OpenApiParameter.QUERY,
-    deprecated=True,
-    description=(
-        "Deprecated. Use the /audit endpoint instead. "
-        "Indicates whether the response should include the "
-        "model's change history. Set to 'true' to include "
-        "historical changes. Default: false."
-    ),
-)
-
 include_meta_attr = OpenApiParameter(
     "include_meta_attr",
     type={"type": "array", "items": {"type": "string"}},
@@ -563,21 +537,6 @@ def include_exclude_fields_extend_schema_view(
     )(cls)
 
 
-def include_history_extend_schema_view(
-    cls: Type[ViewSetMixin],
-) -> Type[ViewSetMixin]:
-    """
-    Decorator which adds `include_history` query parameter description
-    into the schema for `list` and `retrieve` methods
-    """
-    return (
-        extend_schema_view(
-            list=extend_schema(parameters=[include_history_param]),
-            retrieve=extend_schema(parameters=[include_history_param]),
-        )
-    )(cls)
-
-
 def query_extend_schema_view(
     cls: Type[ViewSetMixin],
 ) -> Type[ViewSetMixin]:
@@ -593,192 +552,9 @@ def query_extend_schema_view(
     )(cls)
 
 
-class BulkHistoryMixin(ReadOnlyModelViewSet):
-    # Mixin to provide bulk history caching for views that support include_history parameter.
-
-    # This mixin provides optimized list() and retrieve() methods that bulk-fetch all history
-    # events for objects and their related models in a single query, avoiding the N+1 query
-    # problem when serializing with include_history=true.
-
-    def _build_history_cache(self, objects):
-        """
-        Build a history cache for objects and their related models.
-
-        Takes a list of objects (already evaluated with prefetch cache)
-        and bulk-fetches all history events in a single query.
-
-        Events.objects.references() automatically fetches events for both
-        the objects and all their related objects (affects, cvss scores, etc.)
-
-        Returns a dict mapping "app.ModelName:pk" to list of Events.
-        """
-        history_map = {}
-
-        if objects:
-            history_map = self._build_concrete_history_cache(objects)
-            if history_map is None:
-                history_map = {}
-                all_history_events = Events.objects.references(*objects)
-                for event in all_history_events:
-                    key = f"{event.pgh_obj_model}:{event.pgh_obj_id}"
-                    if key not in history_map:
-                        history_map[key] = []
-                    history_map[key].append(event)
-
-        return history_map
-
-    def _build_concrete_history_cache(self, objects):
-        """
-        Build history for serializers that expose HistoryMixinSerializer.
-
-        Serializer declarations decide which nested serializers can expose
-        history. Reading concrete audit tables keeps the API shape while
-        avoiding the broad pghistory references aggregate.
-        """
-        serializer_class = self.get_serializer_class()
-        objects_by_model = defaultdict(list)
-        include_fields, include_nested = self._history_requested_fields(
-            "include_fields"
-        )
-        exclude_fields, exclude_nested = self._history_requested_fields(
-            "exclude_fields", default_empty=True
-        )
-
-        if not self._collect_history_objects(
-            serializer_class,
-            objects,
-            objects_by_model,
-            include_fields,
-            include_nested,
-            exclude_fields,
-            exclude_nested,
-        ):
-            return None
-
-        history_map = {}
-        for model_class, model_objects in objects_by_model.items():
-            self._add_model_history(history_map, model_class, model_objects)
-        return history_map
-
-    def _collect_history_objects(
-        self,
-        serializer_class,
-        objects,
-        objects_by_model,
-        include_fields,
-        include_nested,
-        exclude_fields,
-        exclude_nested,
-    ):
-        if not issubclass(serializer_class, HistoryMixinSerializer):
-            return False
-
-        object_list = list(objects)
-        objects_by_model[serializer_class.get_history_model()].extend(object_list)
-
-        for relation in serializer_class.get_history_relations():
-            if not self._history_field_included(
-                relation.field_name, include_fields, exclude_fields
-            ):
-                continue
-
-            related_objects = []
-            for obj in object_list:
-                related_objects.extend(relation.accessor(obj))
-
-            child_include_fields, child_include_nested = self._history_child_fields(
-                relation.field_name, include_nested, default_empty=False
-            )
-            child_exclude_fields, child_exclude_nested = self._history_child_fields(
-                relation.field_name, exclude_nested, default_empty=True
-            )
-            self._collect_history_objects(
-                relation.serializer_class,
-                related_objects,
-                objects_by_model,
-                child_include_fields,
-                child_include_nested,
-                child_exclude_fields,
-                child_exclude_nested,
-            )
-
-        return True
-
-    def _history_requested_fields(self, param_name, default_empty=False):
-        request = getattr(self, "request", None)
-        if request is None:
-            return (set() if default_empty else None), {}
-
-        raw = request.query_params.get(param_name)
-        if not raw:
-            return (set() if default_empty else None), {}
-
-        fields = set()
-        nested = defaultdict(list)
-        for item in raw.split(","):
-            item = item.strip()
-            if not item:
-                continue
-            field_name, separator, child_field = item.partition(".")
-            fields.add(field_name)
-            if separator:
-                nested[field_name].append(child_field)
-        return fields, nested
-
-    def _history_child_fields(self, field_name, nested_fields, default_empty=False):
-        child_values = nested_fields.get(field_name, [])
-        if not child_values:
-            return (set() if default_empty else None), {}
-
-        fields = set()
-        nested = defaultdict(list)
-        for item in child_values:
-            child_name, separator, grandchild = item.partition(".")
-            fields.add(child_name)
-            if separator:
-                nested[child_name].append(grandchild)
-        return fields, nested
-
-    def _history_field_included(self, field_name, include_fields, exclude_fields):
-        # Explicit includes take precedence over excludes.
-        if include_fields is not None and field_name not in include_fields:
-            return False
-        return not (
-            field_name in exclude_fields
-            and (include_fields is None or field_name not in include_fields)
-        )
-
-    def _add_model_history(self, history_map, model_class, objects):
-        object_ids = [obj.pk for obj in objects if obj.pk is not None]
-        if not object_ids:
-            return
-
-        audit_table = audit_table_for_model(model_class)
-        if audit_table is None:
-            return
-
-        rows = audit_rows_with_context(
-            audit_table["model"]
-            .objects.filter(pgh_obj_id__in=object_ids)
-            .order_by("pgh_obj_id", "pgh_id"),
-            audit_table,
-        )
-
-        previous_data_by_obj_id = {}
-        for row in rows:
-            key = f"{audit_table['object_label']}:{row['pgh_obj_id']}"
-            pgh_data = pgh_data_from_row(audit_table, row)
-            previous_data = previous_data_by_obj_id.get(row["pgh_obj_id"], {})
-            history_map.setdefault(key, []).append(
-                SimpleNamespace(
-                    pgh_created_at=row["pgh_created_at"],
-                    pgh_slug=f"{audit_table['audit_label']}:{row['pgh_id']}",
-                    pgh_label=row["pgh_label"],
-                    pgh_context=normalize_pgh_context(row.get("pgh_context")),
-                    pgh_diff=build_pgh_diff(previous_data, pgh_data),
-                )
-            )
-            previous_data_by_obj_id[row["pgh_obj_id"]] = pgh_data
+class PsProductBatchMixin(ReadOnlyModelViewSet):
+    # Mixin providing list()/retrieve() that batch-resolve ps_product_name for
+    # affects, avoiding an N+1 query when serializing Flaws/Affects.
 
     @staticmethod
     def _batch_ps_products(objects):
@@ -802,8 +578,7 @@ class BulkHistoryMixin(ReadOnlyModelViewSet):
                 affect.ps_product_name = products.get(affect.ps_module)
 
     def list(self, request, *args, **kwargs):
-        # Override list to bulk-fetch history for all objects.
-        # This prevents N+1 queries when requesting history for multiple objects.
+        # Override list to batch-resolve ps_product_name for all objects.
 
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
@@ -815,33 +590,19 @@ class BulkHistoryMixin(ReadOnlyModelViewSet):
         objects = list(objects)
         self._batch_ps_products(objects)
 
-        if request.query_params.get("include_history", False):
-            objects_list = objects
-            history_cache = self._build_history_cache(objects_list)
-            context = self.get_serializer_context()
-            context["history_cache"] = history_cache
-            serializer = self.get_serializer(objects_list, many=True, context=context)
-        else:
-            serializer = self.get_serializer(objects, many=True)
+        serializer = self.get_serializer(objects, many=True)
 
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
 
     def retrieve(self, request, *args, **kwargs):
-        # Override retrieve to bulk-fetch history for a single object and its related models.
-        # This prevents N+1 queries when requesting history for an object with many related models.
+        # Override retrieve to batch-resolve ps_product_name for a single object.
 
         instance = self.get_object()
         self._batch_ps_products([instance])
 
-        if request.query_params.get("include_history", False):
-            history_cache = self._build_history_cache([instance])
-            context = self.get_serializer_context()
-            context["history_cache"] = history_cache
-            serializer = self.get_serializer(instance, context=context)
-        else:
-            serializer = self.get_serializer(instance)
+        serializer = self.get_serializer(instance)
 
         return Response(serializer.data)
 
@@ -872,7 +633,6 @@ class FlawIntrospectionView(RudimentaryUserPathLoggingMixin, APIView):
 @query_extend_schema_view
 @include_meta_attr_extend_schema_view
 @include_exclude_fields_extend_schema_view
-@include_history_extend_schema_view
 @bz_api_key_extend_schema_view
 @jira_api_key_extend_schema_view
 @extend_schema_view(
@@ -931,7 +691,7 @@ class FlawIntrospectionView(RudimentaryUserPathLoggingMixin, APIView):
         ],
     ),
 )
-class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
+class FlawView(RudimentaryUserPathLoggingMixin, PsProductBatchMixin, ModelViewSet):
     queryset = Flaw.objects.all()
     serializer_class = FlawSerializer
     filter_backends = (DjangoFilterBackend,)
@@ -1657,7 +1417,6 @@ def _run_post_save_effects_for_bulk(created_affects, flaw):
 
 @include_meta_attr_extend_schema_view
 @include_exclude_fields_extend_schema_view
-@include_history_extend_schema_view
 @bz_api_key_extend_schema_view
 @jira_api_key_extend_schema_view
 @extend_schema_view(
@@ -1673,7 +1432,7 @@ def _run_post_save_effects_for_bulk(created_affects, flaw):
 )
 class AffectView(
     RudimentaryUserPathLoggingMixin,
-    BulkHistoryMixin,
+    PsProductBatchMixin,
     SubFlawViewDestroyMixin,
     ModelViewSet,
 ):
@@ -2137,8 +1896,7 @@ class AffectView(
 @extend_schema(description="Read-only view for affects v1")
 @include_meta_attr_extend_schema_view
 @include_exclude_fields_extend_schema_view
-@include_history_extend_schema_view
-class AffectV1View(BulkHistoryMixin, ReadOnlyModelViewSet):
+class AffectV1View(PsProductBatchMixin, ReadOnlyModelViewSet):
     queryset = AffectV1.objects.filter(embargoed=False)
     serializer_class = AffectV1Serializer
     filterset_class = AffectV1Filter
@@ -2342,52 +2100,6 @@ class AlertView(RudimentaryUserPathLoggingMixin, ModelViewSet):
 @extend_schema_view(
     list=extend_schema(
         description="List labels for a Flaw. Requires parent Flaw read access only.",
-        deprecated=True,
-    ),
-    retrieve=extend_schema(
-        description="Retrieve a label for a Flaw. Requires parent Flaw read access only.",
-        deprecated=True,
-    ),
-    create=extend_schema(
-        description="Require parent Flaw write ACLs for create/update/destroy.",
-        request=FlawCollaboratorPostSerializer,
-        deprecated=True,
-    ),
-    update=extend_schema(
-        description="Require parent Flaw write ACLs for create/update/destroy.",
-        request=FlawCollaboratorPostSerializer,
-        deprecated=True,
-    ),
-    destroy=extend_schema(
-        description="Require parent Flaw write ACLs for create/update/destroy.",
-        deprecated=True,
-    ),
-)
-class FlawLabelV1View(
-    RudimentaryUserPathLoggingMixin,
-    SubFlawWriteACLMixin,
-    SubFlawViewGetMixin,
-    ModelViewSet,
-):
-    serializer_class = FlawCollaboratorSerializer
-    http_method_names = get_valid_http_methods(ModelViewSet)
-    permission_classes = [IsAuthenticatedOrReadOnly]
-
-    def destroy(self, request, *args, **kwargs):
-        require_flaw_write_or_404(self.get_flaw())
-        instance = self.get_object()
-        if instance.type == FlawLabel.LabelType.PRODUCT_FAMILY:
-            raise PermissionDenied(
-                {"label": "Product family labels cannot be deleted."}
-            )
-        if instance.type == FlawLabel.LabelType.BU:
-            raise PermissionDenied({"label": "BU labels cannot be deleted."})
-        return super().destroy(request, *args, **kwargs)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        description="List labels for a Flaw. Requires parent Flaw read access only.",
     ),
     retrieve=extend_schema(
         description="Retrieve a label for a Flaw. Requires parent Flaw read access only.",
@@ -2422,60 +2134,6 @@ class FlawLabelView(
         if instance.type == FlawLabel.LabelType.BU:
             raise PermissionDenied({"name": "BU labels cannot be deleted."})
         return super().destroy(request, *args, **kwargs)
-
-
-@extend_schema_view(
-    list=extend_schema(deprecated=True),
-    retrieve=extend_schema(deprecated=True),
-)
-class LabelView(
-    RudimentaryUserPathLoggingMixin,
-    ListModelMixin,
-    GenericViewSet,
-):
-    serializer_class = LabelDefinitionSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
-    lookup_field = "uuid"
-
-    _DEFINITION_MODELS = None
-
-    @classmethod
-    def _get_definition_models(cls):
-        if cls._DEFINITION_MODELS is None:
-            cls._DEFINITION_MODELS = [
-                (CollaboratorLabelDefinition, FlawLabel.LabelType.CONTEXT_BASED),
-                (ProductFamilyLabelDefinition, FlawLabel.LabelType.PRODUCT_FAMILY),
-            ]
-        return cls._DEFINITION_MODELS
-
-    def get_queryset(self):
-        results = []
-        for model, label_type in self._get_definition_models():
-            for d in model.objects.all():
-                results.append({"name": d.name, "type": label_type})
-        return results
-
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                "uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.PATH,
-                description="A UUID string identifying this flaw label.",
-            )
-        ]
-    )
-    def retrieve(self, request, uuid=None, *args, **kwargs):
-        for model, label_type in self._get_definition_models():
-            try:
-                d = model.objects.get(uuid=uuid)
-                serializer = self.get_serializer({"name": d.name, "type": label_type})
-                return Response(serializer.data)
-            except model.DoesNotExist:
-                continue
-        from django.http import Http404
-
-        raise Http404
 
 
 JIRA_RELATIVE_PATH_ERROR = "A Jira-relative path is required."
@@ -3074,33 +2732,6 @@ class OsidbTokenObtainPairView(TokenObtainPairView):
             },
             status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
-
-
-@extend_schema(
-    methods=["POST"],
-    request=OpenApiRequest(request=IncidentRequestSerializer),
-    responses={200: {}},
-)
-class IncidentRequestView(
-    RudimentaryUserPathLoggingMixin,
-    SubFlawViewGetMixin,
-    APIView,
-):
-    def post(self, request, *args, **kwargs):
-        flaw = self.get_flaw()
-        serializer = IncidentRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        FlawComment.objects.create(
-            creator=getattr(request.user, "email", ""),
-            is_private=True,
-            text=serializer.validated_data["comment"],
-            flaw=flaw,
-            acl_read=flaw.acl_read,
-            acl_write=flaw.acl_write,
-        )
-        flaw.major_incident_state = serializer.validated_data["kind"]
-        flaw.save()
-        return Response()
 
 
 # AI-Generated: GPT-5.2

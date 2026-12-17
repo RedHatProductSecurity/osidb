@@ -14,7 +14,6 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from osidb.acls import ACL
-from osidb.helpers import deprecate_field
 
 from .constants import WORKFLOW_DIR
 from .exceptions import WorkflowDefinitionError
@@ -158,13 +157,11 @@ class WorkflowModel(models.Model):
     workflow_name = models.CharField(max_length=50, blank=True)
     workflow_state = models.CharField(max_length=50, blank=True)
     owner = models.CharField(max_length=60, blank=True)
-    group_key = deprecate_field(models.CharField(max_length=60, blank=True))
     task_key = models.CharField(max_length=60, blank=True)
     task_updated_dt = models.DateTimeField(null=True, blank=True)
     # The datetime when the object entered the DONE workflow state, or null
     # otherwise. Maintained automatically by adjust_classification().
     resolved_dt = models.DateTimeField(null=True, blank=True)
-    team_id = deprecate_field(models.CharField(max_length=8, blank=True))
     classification_meta = models.JSONField(default=list, blank=True)
 
     class Meta:

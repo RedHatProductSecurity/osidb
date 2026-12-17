@@ -1,7 +1,6 @@
 from datetime import timedelta, timezone
 from typing import Set, Union
 
-import pghistory
 import pytest
 from django.conf import settings
 from django.utils.timezone import datetime, make_aware
@@ -741,7 +740,9 @@ class TestEndpointsFlaws:
         assert response.json()["count"] == 1
         assert response.json()["results"][0]["uuid"] == str(flaw.uuid)
         assert response.json()["results"][0]["bz_id"] == 123456
-        assert response.json()["results"][0]["meta_attr"] == {"bz_id": "123456"}
+        # meta_attr reflects the actual stored metadata (no bz_id alias), even
+        # when the legacy metadata disagrees with the real bz_id field.
+        assert response.json()["results"][0]["meta_attr"] == meta_attr
         flaw.refresh_from_db()
         assert flaw.meta_attr == meta_attr
 
@@ -1238,7 +1239,7 @@ class TestEndpointsFlaws:
                 "include_meta_attr=test_key_1,test_key_2,bad_key",
                 {"test_key_1", "test_key_2"},
             ),
-            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)} | {"bz_id"}),
+            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)}),
         ],
     )
     def test_list_flaws_include_meta_attr(
@@ -1291,7 +1292,7 @@ class TestEndpointsFlaws:
             (
                 "include_meta_attr=*,affects.*,affects.tracker.*",
                 {
-                    "flaw": {f"test_key_{i}" for i in range(5)} | {"bz_id"},
+                    "flaw": {f"test_key_{i}" for i in range(5)},
                     "affect": {f"test_key_{i}" for i in range(5)},
                     "tracker": {f"test_key_{i}" for i in range(5)},
                 },
@@ -1351,7 +1352,7 @@ class TestEndpointsFlaws:
                 "include_meta_attr=test_key_1,test_key_2,bad_key",
                 {"test_key_1", "test_key_2"},
             ),
-            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)} | {"bz_id"}),
+            ("include_meta_attr=*", {f"test_key_{i}" for i in range(5)}),
         ],
     )
     def test_flaw_include_meta_attr(
@@ -1403,7 +1404,7 @@ class TestEndpointsFlaws:
             (
                 "include_meta_attr=*,affects.*,affects.tracker.*",
                 {
-                    "flaw": {f"test_key_{i}" for i in range(5)} | {"bz_id"},
+                    "flaw": {f"test_key_{i}" for i in range(5)},
                     "affect": {f"test_key_{i}" for i in range(5)},
                     "tracker": {f"test_key_{i}" for i in range(5)},
                 },
@@ -2102,106 +2103,6 @@ class TestEndpointsFlaws:
         )
         assert response.status_code == 200
         assert response.json()["count"] == 0
-
-    def test_flaw_history(self, auth_client, test_api_v2_uri):
-        """ """
-
-        with pghistory.context(source="testcase"):
-            flaw = FlawFactory()
-            FlawFactory()
-
-            ps_module = PsModuleFactory(bts_name="octopus")
-            ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
-            affects = [
-                AffectFactory(
-                    flaw=flaw,
-                    affectedness=Affect.AffectAffectedness.AFFECTED,
-                    resolution=Affect.AffectResolution.DELEGATED,
-                    ps_update_stream=ps_update_stream.name,
-                )
-                for _ in range(5)
-            ]
-            assert len(affects) == 5
-            affects_other = [
-                AffectFactory(
-                    flaw=flaw,
-                    affectedness=Affect.AffectAffectedness.AFFECTED,
-                    resolution=Affect.AffectResolution.DELEGATED,
-                    ps_update_stream=ps_update_stream.name,
-                )
-                for _ in range(5)
-            ]
-            assert len(affects_other) == 5
-
-            response = auth_client().get(
-                f"{test_api_v2_uri}/flaws?cve_id={flaw.cve_id}&include_history=True"
-            )
-
-            assert response.status_code == 200
-            body = response.json()
-            assert body["count"] == 1
-            flaw_json = body["results"][0]
-
-            assert "history" in flaw_json
-            assert len(flaw_json["history"]) == 1
-            flaw1_history1 = flaw_json["history"][0]
-
-            assert flaw1_history1["pgh_label"] == "insert"
-            assert flaw1_history1["pgh_context"] == {"source": "testcase"}
-
-            assert len(flaw_json["affects"]) == 10
-
-            flaw.title = "Modified Title"
-            flaw.save()
-
-            response = auth_client().get(
-                f"{test_api_v2_uri}/flaws?cve_id={flaw.cve_id}&include_history=True"
-            )
-
-            body = response.json()
-            flaw_json = body["results"][0]
-            assert len(flaw_json["history"]) == 2
-            assert flaw_json["history"][1]["pgh_diff"]
-            assert "last_validated_dt" not in flaw_json["history"][1]["pgh_diff"]
-
-    def test_flaw_history_schema(self, auth_client, test_api_v2_uri):
-        with pghistory.context(source="schema-test"):
-            flaw = FlawFactory()
-
-        response = auth_client().get(
-            f"{test_api_v2_uri}/flaws?cve_id={flaw.cve_id}&include_history=True"
-        )
-
-        assert response.status_code == 200
-        flaw_json = response.json()["results"][0]
-        history = flaw_json["history"]
-
-        assert len(history) == 1
-        assert set(history[0]) == {
-            "pgh_created_at",
-            "pgh_slug",
-            "pgh_label",
-            "pgh_context",
-            "pgh_diff",
-        }
-        assert history[0]["pgh_created_at"]
-        assert history[0]["pgh_slug"].startswith("osidb.FlawAudit:")
-        assert history[0]["pgh_label"] == "insert"
-        assert history[0]["pgh_context"] == {"source": "schema-test"}
-        assert isinstance(history[0]["pgh_diff"], dict)
-
-    def test_flaw_history_no_history(self, auth_client, test_api_v2_uri):
-        with pghistory.context(disable=True):
-            flaw = FlawFactory()
-            flaw.save()
-
-        response = auth_client().get(
-            f"{test_api_v2_uri}/flaws?cve_id={flaw.cve_id}&include_history=True"
-        )
-
-        body = response.json()
-        flaw_json = body["results"][0]
-        assert "pgh_diff" not in flaw_json["history"]
 
     @pytest.mark.parametrize(
         "workflow_status,workflow_name",
