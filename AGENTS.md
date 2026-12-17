@@ -38,8 +38,8 @@ collecting, storing, processing, and providing security vulnerability data.
 The Makefile is the local service entrypoint; run `make help` to see all options.
 
 - **Initial setup**: `make dev-env` (installs RPMs, creates the venv, pulls/builds images), then `source .venv/bin/activate` and `make githooks` (strongly recommended). A `.env` file in the repo root is required — see `docs/developer/DEVELOP.md` for the full list of variables.
-- **Do not stand up containers manually** (e.g. ad-hoc `podman run` for the database or other services). Always use the purpose-made make entrypoints for running a local instance: `make start-local` / `make start-local-bg` for the full stack, `make start-local-psql` when only the database is needed, and `make compose-down` to tear it down. They handle TLS certificate generation, database init scripts, worktree isolation, and stopping containers from other worktrees.
-- **Start/stop**: `make start-local` (whole compose stack, Django at http://localhost:8000), `make start-local-bg`, `make stop-local` (stop without deleting), `make compose-down` (delete containers **and** the database).
+- **Do not stand up containers manually** (e.g. ad-hoc `podman run` for the database or other services). Use `make start-local-bg` to bring up the whole stack and `make compose-down` to tear it down. These targets handle TLS certificate generation, database init scripts, worktree isolation, and stopping containers from other worktrees.
+- **Start/stop**: `make start-local-bg` (whole compose stack, Django at http://localhost:8000), `make stop-local` (stop without deleting), `make compose-down` (delete containers **and** the database).
 - **Containers bind-mount the working tree**: local code changes do not require image rebuilds; `make kill_django` or `make restart_django_foreground` is enough to pick them up.
 - **Dependencies** are managed with `uv`: project deps live in `pyproject.toml` (`uv.lock` is the lockfile); personal tooling goes in `local-requirements.in`/`local-requirements.txt`. Use `make sync-deps`, `make compile-deps`, and `make upgrade-dep package=<name>==<version>`.
 - **Django settings** are selected via `DJANGO_SETTINGS_MODULE`: `config.settings_local` (containers), `config.settings_shell` (local venv shell), `config.settings_ci` (CI).
@@ -49,7 +49,7 @@ The Makefile is the local service entrypoint; run `make help` to see all options
 
 | Task | Command |
 |---|---|
-| Start the stack | `make start-local` |
+| Start the stack | `make start-local-bg` |
 | Django shell in container / locally | `make shell-service` / `make shell-local` |
 | Bash in container / locally | `make bash-service` / `make bash-local` |
 | Create and apply migrations | `make migrate` (runs `migrations-create` + `migrations-apply` in `osidb-service`) |
@@ -65,6 +65,9 @@ Note: `make lint`, `make typecheck`, `make checkin`, and friends require Python 
 ## Testing
 
 OSIDB uses **tox** inside a **testrunner container** (podman). Most tests require a running database and/or web server, so the general path is via `podman exec` into the testrunner container.
+
+- Prefer pytest patterns over `unittest` or Django `TestCase` patterns.
+- Store and reuse fixtures in `conftest.py` as much as possible. Avoid defining fixtures in test files unless absolutely necessary.
 
 ### Quick Reference
 
@@ -119,10 +122,7 @@ Run these from the repo root (they all exec into the testrunner container):
 - `integration-tests` — integration tests only
 - `record-new` / `record-rewrite` — record VCR cassettes for network tests
 
-### Prerequisites
-
-The testrunner container must be running (started via `make start-local`).
-Check with: `podman ps | grep testrunner`
+For the full suite, run `make testrunner.all-tests-in-parallel` directly. If you need a running local stack, start the whole stack with `make start-local-bg`.
 
 ### Writing Tests
 
@@ -162,6 +162,7 @@ Check with: `podman ps | grep testrunner`
 ## Modeling and API Conventions
 
 - **Row-level security**: every record carries `acl_read`/`acl_write` ACLs. Use `osidb.core.set_user_acls(...)` (or `SET osidb.acl=...` in SQL) before reading/writing in shells. The default local-dev LDAP group is `data-prodsec`.
+- **Django `CharField` sizing**: use `max_length=None` by default; set a finite limit only when the prompt explicitly requests one. All environments use PostgreSQL, which supports unlimited-length `varchar`, and Django supports `max_length=None` on database backends that support unlimited `varchar`.
 - **Business validations**: models inherit from `AlertMixin` (from `osidb.models.mixins`) and validation methods are decorated with `@validator`. Validation methods **must accept `**kwargs`** even when unused.
 - **Data migrations**: decorate both the forwards and backwards functions with `@bypass_rls` (from `osidb.helpers`) instead of calling `set_user_acls(settings.ALL_GROUPS)` manually — that approach is discouraged, and new occurrences of it in migration code fail `scripts/conventions-check.sh`. Without full ACLs, data migrations fail under RLS in stage/production.
 - **System-driven code** (i.e. not directly triggered by a user) SHOULD use the `@bypass_rls` decorator when appropriate: data migrations, collectors and scheduled jobs, Celery tasks, and potentially even admin commands that are to be executed via remote shell. The decorator grants all-group ACLs for the duration of the call and restores the previous session ACLs afterwards. Be careful: code running under `bypass_rls` can read and write embargoed records, so keep its user-visible output safe (aggregates only, no per-record details).
