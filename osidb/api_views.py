@@ -93,7 +93,6 @@ from osidb.models.audit_history import (
 from osidb.models.audit_history import (
     pgh_diff as build_pgh_diff,
 )
-from osidb.models.flaw.comment import FlawComment
 from osidb.models.flaw.cvss import FlawCVSS
 from osidb.sync_manager import SyncManager
 
@@ -156,7 +155,6 @@ from .serializer import (
     FlawReferenceSerializer,
     FlawSerializer,
     FlawV1Serializer,
-    IncidentRequestSerializer,
     IntegrationTokenGetSerializer,
     IntegrationTokenPatchSerializer,
     SyncManagerSerializer,
@@ -2734,33 +2732,6 @@ class OsidbTokenObtainPairView(TokenObtainPairView):
             },
             status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
-
-
-@extend_schema(
-    methods=["POST"],
-    request=OpenApiRequest(request=IncidentRequestSerializer),
-    responses={200: {}},
-)
-class IncidentRequestView(
-    RudimentaryUserPathLoggingMixin,
-    SubFlawViewGetMixin,
-    APIView,
-):
-    def post(self, request, *args, **kwargs):
-        flaw = self.get_flaw()
-        serializer = IncidentRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        FlawComment.objects.create(
-            creator=getattr(request.user, "email", ""),
-            is_private=True,
-            text=serializer.validated_data["comment"],
-            flaw=flaw,
-            acl_read=flaw.acl_read,
-            acl_write=flaw.acl_write,
-        )
-        flaw.major_incident_state = serializer.validated_data["kind"]
-        flaw.save()
-        return Response()
 
 
 # AI-Generated: GPT-5.2

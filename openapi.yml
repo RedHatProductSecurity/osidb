@@ -5025,48 +5025,6 @@ paths:
                   version:
                     type: string
           description: ''
-  /osidb/api/v1/flaws/{flaw_id}/incident-requests:
-    post:
-      operationId: osidb_api_v1_flaws_incident_requests_create
-      parameters:
-      - in: path
-        name: flaw_id
-        schema:
-          type: string
-        required: true
-      tags:
-      - osidb
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/IncidentRequestRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/IncidentRequestRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/IncidentRequestRequest'
-        required: true
-      security:
-      - OsidbTokenAuthentication: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  dt:
-                    type: string
-                    format: date-time
-                  env:
-                    type: string
-                  revision:
-                    type: string
-                  version:
-                    type: string
-          description: ''
   /osidb/api/v1/flaws/{flaw_id}/package_versions:
     get:
       operationId: osidb_api_v1_flaws_package_versions_list
@@ -18685,18 +18643,6 @@ components:
       - IMPORTANT
       - CRITICAL
       type: string
-    IncidentRequestRequest:
-      type: object
-      properties:
-        comment:
-          type: string
-          writeOnly: true
-          minLength: 1
-        kind:
-          $ref: '#/components/schemas/KindEnum'
-      required:
-      - comment
-      - kind
     IntegrationTokenGet:
       type: object
       properties:
@@ -18718,12 +18664,6 @@ components:
       - NIST
       - OSV
       - CISA
-      type: string
-    KindEnum:
-      enum:
-      - MAJOR_INCIDENT_REQUESTED
-      - EXPLOITS_KEV_REQUESTED
-      - MINOR_INCIDENT_REQUESTED
       type: string
     MajorIncidentStateEnum:
       enum:

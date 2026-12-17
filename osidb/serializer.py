@@ -2774,11 +2774,6 @@ class IntegrationTokenPatchSerializer(serializers.Serializer):
         return attrs
 
 
-class IncidentRequestSerializer(serializers.Serializer):
-    comment = serializers.CharField(write_only=True)
-    kind = serializers.ChoiceField(choices=Flaw.FlawMajorIncident.request_states())
-
-
 # AI-Generated: GPT-5.2
 class SyncManagerSerializer(serializers.ModelSerializer):
     class Meta:

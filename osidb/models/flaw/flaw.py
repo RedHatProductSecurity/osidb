@@ -177,14 +177,6 @@ class Flaw(
         MINOR_INCIDENT_REJECTED = "MINOR_INCIDENT_REJECTED"
         MINOR_INCIDENT_APPROVED = "MINOR_INCIDENT_APPROVED"
 
-        @classmethod
-        def request_states(cls) -> list[Flaw.FlawMajorIncident]:
-            return [
-                cls.MAJOR_INCIDENT_REQUESTED,
-                cls.EXPLOITS_KEV_REQUESTED,
-                cls.MINOR_INCIDENT_REQUESTED,
-            ]
-
     class FlawNistCvssValidation(models.TextChoices):
         """
         This flag determines the status of feedback loop between NIST and RH

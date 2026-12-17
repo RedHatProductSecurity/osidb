@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove the deprecated group_key and team_id flaw fields
 - remove the deprecated v1 Flaw label APIs
 - remove the deprecated include_history query parameter
+- remove the incident-requests endpoint
 
 ## [5.24.1] - 2026-12-10
 ### Added

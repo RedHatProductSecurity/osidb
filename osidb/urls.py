@@ -26,7 +26,6 @@ from .api_views import (
     FlawSuggestionsView,
     FlawV1View,
     FlawView,
-    IncidentRequestView,
     JiraStageForwarderView,
     ManifestView,
     StatusView,
@@ -98,10 +97,6 @@ urlpatterns = [
         rf"^api/{OSIDB_API_VERSION}/available-flaws/(?P<cve_id>[^/.]+)",
         flaw_available,
         name="flawavailable",
-    ),
-    re_path(
-        rf"^api/{OSIDB_API_VERSION}/flaws/(?P<flaw_id>[^/.]+)/incident-requests$",
-        IncidentRequestView.as_view(),
     ),
     path(f"api/{OSIDB_API_VERSION}/status", StatusView.as_view()),
     path(f"api/{OSIDB_API_VERSION}/manifest", ManifestView.as_view()),
