@@ -390,7 +390,7 @@ class CVEorgCollector(Collector):
                         content["cve_id"], content["mitre_cve_description"]
                     )
                 self.upsert_cvss_scores(content["cve_id"], content["cvss_scores"])
-                upsert_affected_from_record(content["cve_id"], file_content)
+                self.upsert_affected(content["cve_id"], file_content)
 
                 return new_snippet_cve_id, new_flaw_cve_id
 
@@ -477,6 +477,10 @@ class CVEorgCollector(Collector):
         )
         logger.info("CVEorg sync was successful.")
         return msg
+
+    def upsert_affected(self, cve_id: str, record: dict) -> None:
+        """Store affected ranges from one CVE record."""
+        upsert_affected_from_record(cve_id, record)
 
     def upsert_cvss_scores(
         self, cve_id: str, cvss_scores: list[dict[str, Any]]

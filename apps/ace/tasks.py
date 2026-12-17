@@ -201,6 +201,7 @@ def _apply_special_component_workflows(
     components: list[str],
     settings: AffectSettings,
     trigger: str,
+    cveorg_purls: list[dict] | None = None,
 ) -> dict[str, int]:
     """Run Go stdlib handlers for matching ``Flaw.components`` entries.
 
@@ -237,6 +238,7 @@ def _apply_special_component_workflows(
                 upstream_purls,
                 exclude_products=settings.exclude_ps_modules,
                 trigger=trigger,
+                cveorg_purls=cveorg_purls,
             )
         else:
             stats = {}
@@ -696,7 +698,7 @@ def _handle_go_stdlib(
     upstream_purls: list[dict],
     exclude_products: list[str] | None = None,
     trigger: str = "unknown",
-    cveorg_purls_loader=None,
+    cveorg_purls: list[dict] | None = None,
 ) -> dict[str, int]:
     """
     Handle Go stdlib CVEs with a 4-phase affect creation workflow.
@@ -725,7 +727,7 @@ def _handle_go_stdlib(
             resolved_name=query_name or component,
             exclude_products=exclude_products,
             trigger=trigger,
-            cveorg_purls_loader=cveorg_purls_loader,
+            cveorg_purls=cveorg_purls,
         )
         for key in stats:
             totals[key] += stats[key]
@@ -984,18 +986,6 @@ def load_cveorg_upstream_purls(flaw: Flaw) -> list[dict]:
     return list(existing.upstream_purls or [])
 
 
-def _cveorg_purls_loader(flaw: Flaw):
-    """Load CVE.org ranges on first use and reuse them for the rest of the task."""
-    cached: dict[str, list[dict]] = {}
-
-    def load() -> list[dict]:
-        if "purls" not in cached:
-            cached["purls"] = load_cveorg_upstream_purls(flaw)
-        return cached["purls"]
-
-    return load
-
-
 # Ecosystems whose version ordering is not interchangeable. A semver, custom,
 # or rpm CVE range is neutral and can be compared with the build ecosystem.
 _CVEORG_SPECIFIC_ECOSYSTEMS = frozenset(
@@ -1047,10 +1037,13 @@ def _package_info_for_component(
     flaw_component: str,
     upstream_purls: list[dict] | None,
     ecosystem: str,
-    cveorg_purls_loader=None,
+    cveorg_purls: list[dict] | None = None,
 ) -> tuple[PackageInfo | None, str]:
     """
     Prefer an OSV range. Fall back to a name-matched CVE.org range.
+
+    ``cveorg_purls`` is ``None`` when CVE.org must not be consulted. An empty
+    list means the row was loaded and has no ranges.
 
     The returned source is ``cveorg`` only when that fallback range is usable.
     CVE.org entries for another ecosystem are not relabeled as this one.
@@ -1060,30 +1053,12 @@ def _package_info_for_component(
     )
     if pkg_info is not None and pkg_info.affected_range():
         return pkg_info, "osv"
-    if cveorg_purls_loader is None:
+    if cveorg_purls is None:
         return pkg_info, "osv"
-    cve_pkg = _cveorg_package_info(
-        flaw_component, cveorg_purls_loader() or [], ecosystem
-    )
+    cve_pkg = _cveorg_package_info(flaw_component, cveorg_purls, ecosystem)
     if cve_pkg is not None:
         return cve_pkg, "cveorg"
     return pkg_info, "osv"
-
-
-def _range_assist_meta(
-    range_str: str | None,
-    version_checked: str | None,
-    osv_status: OsvStatus,
-    range_source: str,
-) -> dict[str, str | None]:
-    meta: dict[str, str | None] = {
-        "osv_range_used": range_str,
-        "osv_version_checked": version_checked,
-        "osv_status": osv_status.value,
-    }
-    if range_source == "cveorg":
-        meta["range_source"] = "cveorg"
-    return meta
 
 
 def _not_affected_explanation(range_source: str) -> str:
@@ -1251,6 +1226,7 @@ def _osv_version_status(
         return OsvStatus.NO_VERSION, range_str, None, meta
     status = outcome.status
     # Map back onto this module's OsvStatus so callers can use identity checks.
+    # Only CVE.org stores cve_default_status; OSV leaves it unset, so NOT_AFFECTED stays.
     if status is OsvStatus.NOT_AFFECTED and pkg_info.cve_default_status is not None:
         status = OsvStatus(pkg_info.cve_default_status.value)
     return status, range_str, outcome.version, meta
@@ -1267,7 +1243,7 @@ def _sync_affects_from_results(
     apply_labels: bool = True,
     exclude_products: list[str] | None = None,
     trigger: str = "unknown",
-    cveorg_purls_loader=None,
+    cveorg_purls: list[dict] | None = None,
 ) -> dict[str, int]:
     """Create affects on ``flaw`` for each entry in ``results``.
 
@@ -1298,7 +1274,7 @@ def _sync_affects_from_results(
     flaw_has_high_cvss_score = flaw.has_high_cvss_score
 
     pkg_info, range_source = _package_info_for_component(
-        flaw_component, upstream_purls, ecosystem, cveorg_purls_loader
+        flaw_component, upstream_purls, ecosystem, cveorg_purls
     )
 
     # Both the flaw component and its resolved upstream name identify the
@@ -1404,12 +1380,12 @@ def _sync_hummingbird_affects_from_results(
     ecosystem: str = "",
     upstream_purls: list[dict] | None = None,
     resolved_name: str = "",
-    cveorg_purls_loader=None,
+    cveorg_purls: list[dict] | None = None,
 ) -> dict[str, int]:
     """Create Hummingbird affects independently of ACE's resolution policy."""
     stats = {"created": 0, "skipped": 0, "skipped_existing": 0, "marked_notaffected": 0}
     pkg_info, range_source = _package_info_for_component(
-        flaw_component, upstream_purls, ecosystem, cveorg_purls_loader
+        flaw_component, upstream_purls, ecosystem, cveorg_purls
     )
 
     # Both the flaw component and its resolved upstream name identify the
@@ -2158,6 +2134,7 @@ def sync_flaw_affects_from_newcli(
         _apply_label(flaw, LABEL_MANUAL_TRIAGE, reason=CHROMIUM_MANUAL_TRIAGE_REASON)
 
     settings = AffectSettings()
+    cveorg_purls = load_cveorg_upstream_purls(flaw)
     catalog_entry = _enabled_downstream_catalog(flaw, settings)
     if catalog_entry is not None:
         catalog, ranges = catalog_entry
@@ -2175,7 +2152,7 @@ def sync_flaw_affects_from_newcli(
         for key, value in catalog_totals.items():
             totals[key] = totals.get(key, 0) + value
         special = _apply_special_component_workflows(
-            flaw, components, settings, trigger
+            flaw, components, settings, trigger, cveorg_purls
         )
         for key, value in special.items():
             totals[key] = totals.get(key, 0) + value
@@ -2203,7 +2180,6 @@ def sync_flaw_affects_from_newcli(
     pre_filter_results = _collect_pre_filter_results(flaw)
 
     query_log: list[dict] = []
-    cveorg_purls = _cveorg_purls_loader(flaw)
 
     for flaw_component, ecosystem, pre_filter in pre_filter_results:
         _apply_label(flaw, pre_filter.label, reason=pre_filter.reason)
@@ -2220,7 +2196,7 @@ def sync_flaw_affects_from_newcli(
                     upstream_purls,
                     exclude_products=exclude_ps_modules,
                     trigger=trigger,
-                    cveorg_purls_loader=cveorg_purls,
+                    cveorg_purls=cveorg_purls,
                 )
             else:
                 stats = {}
@@ -2257,7 +2233,7 @@ def sync_flaw_affects_from_newcli(
                 resolved_name=resolved_name,
                 exclude_products=exclude_ps_modules,
                 trigger=trigger,
-                cveorg_purls_loader=cveorg_purls,
+                cveorg_purls=cveorg_purls,
             )
             for key in stats:
                 totals[key] += stats[key]
@@ -2341,7 +2317,7 @@ def sync_hummingbird_affects(flaw_id: str, trigger: str = "unknown") -> dict[str
     component_ecosystems = osv_data.component_ecosystems if osv_data else {}
     aegis_ecosystems = _aegis_ecosystems(flaw)
     query_log: list[dict] = []
-    cveorg_purls = _cveorg_purls_loader(flaw)
+    cveorg_purls = load_cveorg_upstream_purls(flaw)
 
     # A per-component query can raise after an earlier component has already
     # committed its affects in its own transaction (see
@@ -2386,7 +2362,7 @@ def sync_hummingbird_affects(flaw_id: str, trigger: str = "unknown") -> dict[str
                         ecosystem=ecosystem,
                         upstream_purls=upstream_purls,
                         resolved_name=resolved_name,
-                        cveorg_purls_loader=cveorg_purls,
+                        cveorg_purls=cveorg_purls,
                     )
                     for key in stats:
                         totals[key] += stats[key]

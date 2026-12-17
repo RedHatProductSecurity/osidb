@@ -16,7 +16,6 @@ extraction) run everywhere.
 
 import json
 from collections import defaultdict
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -1111,23 +1110,16 @@ def test_sync_returns_marked_notaffected_count(
     }
 
 
-_CVELIST = Path(__file__).resolve().parents[3] / "collectors/cveorg/tests/cvelistV5"
 _GO_HTTP = "net/http/internal"
 
 
-def _cve_record(cve_id: str) -> dict:
-    """Load one CVE.org record from the cvelistV5 test corpus."""
-    with (_CVELIST / f"{cve_id}.json").open() as handle:
-        return json.load(handle)
-
-
-def _store_cve(flaw, cve_id):
+def _store_cve(flaw, record):
     from collectors.cveorg.affected import affected_to_upstream_purls
 
     UpstreamDataFactory(
         flaw=flaw,
         source="CVEORG",
-        upstream_purls=affected_to_upstream_purls(_cve_record(cve_id)),
+        upstream_purls=affected_to_upstream_purls(record),
     )
 
 
@@ -1188,9 +1180,7 @@ def _cveorg_entry(name, ecosystem, fixed, purl=""):
 )
 def test_cveorg_fallback_selects_one_ecosystem(entries, ecosystem, expected_range):
     purls = [_cveorg_entry(*entry) for entry in entries]
-    info, source = _package_info_for_component(
-        entries[0][0], [], ecosystem, lambda: purls
-    )
+    info, source = _package_info_for_component(entries[0][0], [], ecosystem, purls)
     if expected_range is None:
         assert info is None
         assert source == "osv"
@@ -1227,7 +1217,7 @@ def test_purl_keeps_both_version_type_intervals():
         entries = affected_to_upstream_purls(
             {"containers": {"cna": {"affected": [product]}}}
         )
-        info, _ = _package_info_for_component("demo", [], "maven", lambda: entries)
+        info, _ = _package_info_for_component("demo", [], "maven", entries)
         return info.affected_range()
 
     assert affected_range("pkg:maven/org.example/demo") == "< 1.0 || >= 2.0, < 3.0"
@@ -1257,18 +1247,20 @@ def test_version_outside_range_uses_cve_default_status(ace_enabled):
     low["cve_default_status"] = "unaffected"
     high = _cveorg_entry("demo", "generic", "5.0")
     high["cve_default_status"] = "affected"
-    merged, _source = _package_info_for_component("demo", [], "", lambda: [low, high])
+    merged, _source = _package_info_for_component("demo", [], "", [low, high])
     assert merged.cve_default_status.value == StubOsvStatus.UNKNOWN.value
 
 
-def test_explicit_unaffected_version_is_not_covered_by_affected_default(ace_enabled):
+def test_explicit_unaffected_version_is_not_covered_by_affected_default(
+    ace_enabled, cve_2026_99754_content
+):
     """CVE-2026-99754 lists Linux 2.6.38 as affected and earlier versions as unaffected.
 
     defaultStatus is affected. The explicit unaffected range must not make 2.6.37 affected.
     """
     from collectors.cveorg.affected import affected_to_upstream_purls
 
-    entries = affected_to_upstream_purls(_cve_record("CVE-2026-99754"))
+    entries = affected_to_upstream_purls(cve_2026_99754_content)
     info = match_component_to_upstream("Linux", entries)
     inside = "pkg:generic/linux@2.6.38"
     outside = "pkg:generic/linux@2.6.37"
@@ -1299,12 +1291,13 @@ def test_sync_uses_cveorg_range_when_osv_has_none(
     result,
     version,
     affectedness,
+    cve_2025_22871_content,
 ):
     PsUpdateStreamFactory(name="rhel-9.8.z")
     flaw = FlawFactory(
         components=[_GO_HTTP], workflow_name="DEFAULT", workflow_state="TRIAGE"
     )
-    _store_cve(flaw, "CVE-2025-22871")
+    _store_cve(flaw, cve_2025_22871_content)
     _stub_build(monkeypatch, mock_querier, result, _GO_HTTP, "rhel-9.8.z", version)
     ace_enabled.set_verdict(
         f"pkg:rpm/redhat/demo@{version}?arch=src",
@@ -1363,7 +1356,7 @@ def test_sync_uses_stored_cveorg_range_without_calling_api(
 
 
 def test_hummingbird_sync_uses_cveorg_range_for_notaffected(
-    monkeypatch, ace_enabled, mock_querier, result
+    monkeypatch, ace_enabled, mock_querier, result, cve_2025_22871_content
 ):
     from apps.ace.tasks import sync_hummingbird_affects
 
@@ -1372,7 +1365,7 @@ def test_hummingbird_sync_uses_cveorg_range_for_notaffected(
         name="hummingbird-1", ps_module=module, default_to_ps_module=module
     )
     flaw = FlawFactory(components=[_GO_HTTP])
-    _store_cve(flaw, "CVE-2025-22871")
+    _store_cve(flaw, cve_2025_22871_content)
     _stub_build(
         monkeypatch, mock_querier, result, _GO_HTTP, stream.name, "1.24.3-1.hum1"
     )

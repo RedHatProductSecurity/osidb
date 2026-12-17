@@ -295,6 +295,32 @@ def chromium_streams(db):
 
 
 @pytest.fixture
+def cveorg_repo_path() -> Path:
+    """cvelistV5 corpus shared with the CVE.org collector tests."""
+    return (
+        Path(__file__).resolve().parents[3]
+        / "collectors"
+        / "cveorg"
+        / "tests"
+        / "cvelistV5"
+    )
+
+
+@pytest.fixture
+def cve_2025_22871_content(cveorg_repo_path):
+    """Go net/http ranges from the cvelistV5 corpus (CVE-2025-22871)."""
+    with open(cveorg_repo_path / "CVE-2025-22871.json") as handle:
+        return json.load(handle)
+
+
+@pytest.fixture
+def cve_2026_99754_content(cveorg_repo_path):
+    """Linux record with an explicit unaffected version (CVE-2026-99754)."""
+    with open(cveorg_repo_path / "CVE-2026-99754.json") as handle:
+        return json.load(handle)
+
+
+@pytest.fixture
 def cve_2026_64189_osv_payload():
     """
     Complete OSV payload for CVE-2026-64189 (Linux kernel purl-less entry).
