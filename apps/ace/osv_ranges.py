@@ -20,7 +20,7 @@ from packageurl import PackageURL
 from apps.ace.constants import OSV_ECOSYSTEM_MAP
 
 
-class OsvStatus(enum.StrEnum):
+class CveOrgStatus(enum.StrEnum):
     """CVE.org default status stored on a package range.
 
     These are the three values ACE maps back onto lib_newtopia's ``OsvStatus``
@@ -41,9 +41,9 @@ _RANGE_TYPES = {"semver", "ecosystem"}
 
 # CVE.org defaultStatus values. Anything else, including a blank field, is unknown.
 _CVE_DEFAULT_STATUS = {
-    "affected": OsvStatus.AFFECTED,
-    "unaffected": OsvStatus.NOT_AFFECTED,
-    "unknown": OsvStatus.UNKNOWN,
+    "affected": CveOrgStatus.AFFECTED,
+    "unaffected": CveOrgStatus.NOT_AFFECTED,
+    "unknown": CveOrgStatus.UNKNOWN,
 }
 
 
@@ -96,7 +96,7 @@ class PackageInfo:
     last_affected: str  # alternative to fixed (inclusive upper bound)
     range_groups: list[_RangeGroup] | None = None
     # A CVE.org value is the status of versions outside the listed intervals.
-    cve_default_status: OsvStatus | None = None
+    cve_default_status: CveOrgStatus | None = None
 
     def affected_range(self) -> str | None:
         """
@@ -186,11 +186,11 @@ def resolve_fix_bounds(pkg_info: PackageInfo) -> FixBounds:
     )
 
 
-def _cve_default_status(entry: dict) -> OsvStatus:
+def _cve_default_status(entry: dict) -> CveOrgStatus:
     """Status of versions the CVE record does not list as affected."""
     raw = entry.get("cve_default_status")
     key = raw if isinstance(raw, str) else ""
-    return _CVE_DEFAULT_STATUS.get(key, OsvStatus.UNKNOWN)
+    return _CVE_DEFAULT_STATUS.get(key, CveOrgStatus.UNKNOWN)
 
 
 def entry_to_package_info(entry: dict) -> PackageInfo:
@@ -604,6 +604,6 @@ def match_component_to_upstream(
         last_affected=first_group.last_affected,
         range_groups=all_groups or None,
         cve_default_status=(
-            statuses.pop() if len(statuses) == 1 else OsvStatus.UNKNOWN
+            statuses.pop() if len(statuses) == 1 else CveOrgStatus.UNKNOWN
         ),
     )

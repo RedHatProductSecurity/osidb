@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - The ps_component for Trackers is now a column, instead of a value in meta_attr (OSIDB-5960)
 - Drop vulnerability-draft Bugzilla component from flaw filing (OSIDB-5977)
+- Collect and use CVE.org affected version ranges when osv.dev is missing range metadata (OSIDB-5632)
 
 ## [5.24.1] - 2026-12-10
 ### Added
@@ -53,7 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ACE treats REVIEW workflow similar to DEFAULT workflow (OSIDB-5890)
 - Update PURL for openshift-golang-builder and remove OSSM-2 EOL stream in go_stdlib special workflow (OSIDB-5867)
 - When a Jira task is unembargoed its Security Level is cleared (OSIDB-5858)
-- Collect and use CVE.org affected version ranges when osv.dev is missing range metadata (OSIDB-5632)
 
 ### Fixed
 - Remove an N+1 query over alerts when serializing the children of a flaw
