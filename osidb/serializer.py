@@ -5,10 +5,8 @@ serialize flaw model
 import logging
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Tuple, Type
+from typing import Dict, List, Tuple
 
-import pghistory
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import BadRequest, ValidationError
@@ -499,99 +497,6 @@ class AuditSerializer(serializers.ModelSerializer):
         ]
 
 
-class HistoricalEventSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Events
-        fields = [
-            "pgh_created_at",
-            "pgh_slug",
-            "pgh_label",
-            "pgh_context",
-            "pgh_diff",
-        ]
-
-    def to_representation(self, instance):
-        representation = super().to_representation(instance)
-        if (
-            isinstance(representation["pgh_diff"], dict)
-            and "last_validated_dt" in representation["pgh_diff"]
-        ):
-            representation["pgh_diff"].pop("last_validated_dt")
-        return representation
-
-
-@dataclass(frozen=True)
-class HistoryRelation:
-    field_name: str
-    serializer_class: Type[serializers.Serializer]
-    accessor: Callable[[Any], Iterable[Any]]
-
-
-class HistoryMixinSerializer(serializers.ModelSerializer):
-    history_relations: Tuple[HistoryRelation, ...] = ()
-    history = serializers.SerializerMethodField()
-
-    @classmethod
-    def get_history_model(cls):
-        return cls.Meta.model
-
-    @classmethod
-    def get_history_relations(cls):
-        return cls.history_relations
-
-    def __init__(self, *args, **kwargs):
-        # Instantiate the superclass normally
-        super().__init__(*args, **kwargs)
-
-        request = self.context.get("request")
-        include_history_param = None
-        # Get include history from request
-        if request:
-            include_history_param = request.query_params.get("include_history")
-        else:
-            include_history_param = self.context.get("include_history")
-
-        if include_history_param is None:
-            self.fields.pop("history", None)
-
-    @extend_schema_field(HistoricalEventSerializer(many=True, read_only=True))
-    def get_history(self, obj):
-        """
-        Retrieves history from the context cache for O(1) access,
-        or falls back to the N+1 query.
-        """
-        history_cache = self.context.get("history_cache")
-
-        if history_cache is not None:
-            # Construct the key based on the object's model name and PK
-            model_name = obj._meta.object_name
-            app_name = obj._meta.app_label
-            key = f"{app_name}.{model_name}:{obj.pk}"
-
-            history_queryset = history_cache.get(key, [])
-        else:
-            # Fallback for single-instance endpoints or missing context (N+1 query)
-            history_queryset = pghistory.models.Events.objects.tracks(obj)
-
-        serializer = HistoricalEventSerializer(
-            instance=history_queryset, many=True, read_only=True
-        )
-        return [
-            event
-            for event in serializer.data
-            # filter out update events with empty diff as they originally
-            # contained only non-user-relevant changes filtered out already
-            if event["pgh_label"] != "update" or event["pgh_diff"]
-        ]
-
-    class Meta:
-        """filter fields"""
-
-        model = Events
-        abstract = True
-        fields = ["history"]
-
-
 class TrackerSerializer(
     ACLMixinSerializer,
     AlertMixinSerializer,
@@ -1076,7 +981,6 @@ class AffectSerializer(
     IncludeExcludeFieldsMixin,
     IncludeMetaAttrMixin,
     JiraAPIKeyMixin,
-    HistoryMixinSerializer,
 ):
     """Affect serializer"""
 
@@ -1142,8 +1046,6 @@ class AffectSerializer(
             "exclude_fields": self._next_level_exclude_fields.get("tracker", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("tracker", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         serializer = TrackerSerializer(
             instance=obj.tracker, read_only=True, context=context
@@ -1185,7 +1087,6 @@ class AffectSerializer(
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
             + TrackingMixinSerializer.Meta.fields
-            + HistoryMixinSerializer.Meta.fields
         )
 
     def update(self, new_affect, validated_data):
@@ -1333,7 +1234,6 @@ class AffectV1Serializer(
     TrackingMixinSerializer,
     IncludeExcludeFieldsMixin,
     IncludeMetaAttrMixin,
-    HistoryMixinSerializer,
 ):
     """Read-only serializer for the AffectV1 database view."""
 
@@ -1381,8 +1281,6 @@ class AffectV1Serializer(
             "exclude_fields": self._next_level_exclude_fields.get("trackers", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("trackers", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         serializer = TrackerV1Serializer(
             instance=obj.trackers.all(), many=True, read_only=True, context=context
@@ -1433,7 +1331,6 @@ class AffectV1Serializer(
             + ACLMixinSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
             + TrackingMixinSerializer.Meta.fields
-            + HistoryMixinSerializer.Meta.fields
         )
 
 
@@ -2318,7 +2215,6 @@ class FlawSerializer(
     IncludeExcludeFieldsMixin,
     IncludeMetaAttrMixin,
     AlertMixinSerializer,
-    HistoryMixinSerializer,
 ):
     """serialize flaw model"""
 
@@ -2326,14 +2222,6 @@ class FlawSerializer(
         help_text=(
             "The embargoed boolean attribute is technically read-only as it just indirectly "
             "modifies the ACLs but is mandatory as it controls the access to the resource."
-        ),
-    )
-
-    history_relations = (
-        HistoryRelation(
-            field_name="affects",
-            serializer_class=AffectSerializer,
-            accessor=lambda flaw: flaw.affects.all(),
         ),
     )
 
@@ -2402,8 +2290,6 @@ class FlawSerializer(
             "exclude_fields": self._next_level_exclude_fields.get("affects", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("affects", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         request = self.context.get("request")
         if request:
@@ -2413,11 +2299,6 @@ class FlawSerializer(
                 affects = affects.filter(
                     tracker__external_system_id__in=tracker_ids.split(",")
                 )
-
-            # If we have requested history on Flaw, then apply it to affects as well
-            include_history = request.query_params.get("include_history")
-            if include_history:
-                context["include_history"] = include_history
 
         serializer = AffectSerializer(
             instance=affects, many=True, read_only=True, context=context
@@ -2466,7 +2347,6 @@ class FlawSerializer(
             + TrackingMixinSerializer.Meta.fields
             + WorkflowModelSerializer.Meta.fields
             + AlertMixinSerializer.Meta.fields
-            + HistoryMixinSerializer.Meta.fields
         )
         read_only_fields = ["assist_meta", "bz_id"]
 
@@ -2681,14 +2561,6 @@ class FlawV1Serializer(FlawSerializer):
     class Meta(FlawSerializer.Meta):
         fields = [f for f in FlawSerializer.Meta.fields if f not in V2_ONLY_FLAW_FIELDS]
 
-    history_relations = (
-        HistoryRelation(
-            field_name="affects",
-            serializer_class=AffectV1Serializer,
-            accessor=lambda flaw: AffectV1.objects.filter(flaw=flaw),
-        ),
-    )
-
     @extend_schema_field(AffectV1Serializer(many=True))
     def get_affects(self, obj):
         # Query the AffectV1 read-only model instead of the original Affect model.
@@ -2699,8 +2571,6 @@ class FlawV1Serializer(FlawSerializer):
             "exclude_fields": self._next_level_exclude_fields.get("affects", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("affects", []),
         }
-        if "history_cache" in self.context:
-            context["history_cache"] = self.context["history_cache"]
 
         request = self.context.get("request")
         if request:
@@ -2715,10 +2585,6 @@ class FlawV1Serializer(FlawSerializer):
                     .values_list("uuid", flat=True)
                     .distinct()
                 )
-
-            # If we have requested history on Flaw, then apply it to affects as well
-            if request.query_params.get("include_history"):
-                context["include_history"] = request.query_params.get("include_history")
 
         # Materialize affect list so we don't re-run the query
         affects = list(affects_v1)

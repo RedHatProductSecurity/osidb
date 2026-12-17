@@ -165,7 +165,7 @@ class TestE2E:
 
         # 1.3) validate access control
         response = access_method.get(
-            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id"
         )
 
         assert response.status_code == expected_status
@@ -266,7 +266,7 @@ class TestE2E:
 
         # 5.1) validate access control for trackers
         response = access_method.get(
-            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == expected_status
         if not embargoed:
@@ -314,7 +314,7 @@ class TestE2E:
 
         # 6.3) validate classification was applied
         response = auth_client().get(
-            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 200
         body = response.json()
@@ -347,7 +347,7 @@ class TestE2E:
 
         client_or_auth_client = client if not flaw.is_internal else auth_client()
         response = client_or_auth_client.get(
-            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 200
         body = response.json()
@@ -355,9 +355,6 @@ class TestE2E:
         assert len(body["affects"]) == 2
         assert "curl" in body["components"]
         assert body["bz_id"]
-        assert any(
-            h["pgh_diff"] and "task_key" in h["pgh_diff"] for h in body["history"]
-        )
 
     @pytest.mark.vcr
     @freeze_time(tzdatetime(2024, 8, 6))
@@ -479,22 +476,22 @@ class TestE2E:
         # 3) validate access control
         assert flaw1.is_internal
         response = client.get(
-            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 404
         response = auth_client().get(
-            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 200
         flaw1_body = response.json()
 
         assert flaw2.is_internal
         response = client.get(
-            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 404
         response = auth_client().get(
-            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 200
         flaw2_body = response.json()
@@ -526,7 +523,7 @@ class TestE2E:
 
         # 4.1) validate flaw still in NEW state
         response = auth_client().get(
-            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 200
         body = response.json()
@@ -537,7 +534,7 @@ class TestE2E:
         flaw1._create_or_update_task(jira_token)
         assert flaw1.is_internal
         response = client.get(
-            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 404
 
@@ -557,7 +554,7 @@ class TestE2E:
 
         # 5.1) validate classification and public access via API
         response = client.get(
-            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw1.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 200
         body = response.json()
@@ -607,11 +604,11 @@ class TestE2E:
 
         # 6.2) Test access control
         response = client.get(
-            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 404
         response = auth_client().get(
-            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id&include_history=true"
+            f"{test_api_uri}/flaws/{flaw2.uuid}?include_meta_attr=bz_id"
         )
         assert response.status_code == 200
         body = response.json()

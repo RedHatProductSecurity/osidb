@@ -128,29 +128,6 @@ class TestQuerySetRegression:
             response = auth_client().get(f"{test_api_v2_uri}/flaws/{flaw.uuid}")
             assert response.status_code == 200
 
-    @pytest.mark.parametrize("embargoed,query_count", [(False, 68), (True, 68)])
-    def test_flaw_with_affects_history(
-        self, auth_client, test_api_v2_uri, embargoed, query_count
-    ):
-        flaw = FlawFactory(
-            embargoed=embargoed,
-            impact=Impact.MODERATE,
-            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
-        )
-        AffectFactory.create_batch(
-            3,
-            flaw=flaw,
-            affectedness=Affect.AffectAffectedness.AFFECTED,
-            resolution=Affect.AffectResolution.DELEGATED,
-            impact=Impact.MODERATE,
-        )
-
-        with assertNumQueriesLessThan(query_count):  # initial value -> 62
-            response = auth_client().get(
-                f"{test_api_v2_uri}/flaws/{flaw.uuid}?include_history=true"
-            )
-            assert response.status_code == 200
-
     @pytest.mark.parametrize("embargoed,query_count", [(False, 61), (True, 61)])
     def test_flaw_excluding_affects_is_faster(
         self, auth_client, test_api_v2_uri, embargoed, query_count
@@ -270,28 +247,6 @@ class TestQuerySetRegression:
         # for the page are fetched in one query.
         with assertNumQueriesLessThan(query_count):  # initial value -> 69
             response = auth_client().get(f"{test_api_v2_uri}/affects")
-            assert response.status_code == 200
-
-    @pytest.mark.parametrize("embargoed,query_count", [(False, 57), (True, 57)])
-    def test_affect_list_history(
-        self, auth_client, test_api_v2_uri, embargoed, query_count
-    ):
-        for _ in range(3):
-            flaw = FlawFactory(
-                embargoed=embargoed,
-                impact=Impact.LOW,
-                major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
-            )
-            AffectFactory(
-                flaw=flaw,
-                affectedness=Affect.AffectAffectedness.AFFECTED,
-                resolution=Affect.AffectResolution.DELEGATED,
-            )
-
-        with assertNumQueriesLessThan(query_count):  # initial value -> 55
-            response = auth_client().get(
-                f"{test_api_v2_uri}/affects?include_history=true"
-            )
             assert response.status_code == 200
 
     @pytest.mark.parametrize("embargoed,query_count", [(False, 65), (True, 65)])
