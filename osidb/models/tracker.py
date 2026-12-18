@@ -25,7 +25,7 @@ from osidb.mixins import (
 from osidb.models.affect import Affect, NotAffectedJustification
 from osidb.models.fields import CVEIDField
 
-from .ps_module import PsModule
+from .ps_module import JIRA_BTS_NAMES, PsModule
 from .ps_update_stream import PsUpdateStream
 
 logger = logging.getLogger(__name__)
@@ -98,11 +98,11 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
 
     # mapping to product definitions BTS naming
     TYPE2BTS = {
-        TrackerType.BUGZILLA: "bugzilla",
-        TrackerType.JIRA: "jboss",
+        TrackerType.BUGZILLA: ("bugzilla",),
+        TrackerType.JIRA: JIRA_BTS_NAMES,
     }
     # plus opposite direction mapping
-    BTS2TYPE = {b: t for t, b in TYPE2BTS.items()}
+    BTS2TYPE = {b: t for t, names in TYPE2BTS.items() for b in names}
 
     # internal primary key
     uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -196,7 +196,7 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
         if affect := self.affects.first():
             if ps_module := PsModule.objects.filter(name=affect.ps_module).first():
                 # tracker type and BTS mismatch
-                if self.TYPE2BTS[self.type] != ps_module.bts_name:
+                if ps_module.bts_name not in self.TYPE2BTS[self.type]:
                     skip_sync = True
 
         # the validations were already run
@@ -422,7 +422,7 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
         if not ps_module:
             return
 
-        if self.TYPE2BTS[self.type] != ps_module.bts_name:
+        if ps_module.bts_name not in self.TYPE2BTS[self.type]:
             raise ValidationError(
                 f"Tracker type and BTS mismatch: {self.type} versus {ps_module.bts_name}"
             )

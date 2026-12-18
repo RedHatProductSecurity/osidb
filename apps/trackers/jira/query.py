@@ -508,11 +508,9 @@ class OldTrackerJiraQueryBuilder(TrackerQueryBuilder):
         """
         if self.ps_update_stream.additional_fields is None:
             return
-
+        fields_by_bts = self.ps_update_stream.additional_fields
         if (
-            additional_fields := self.ps_update_stream.additional_fields.get(
-                "jboss", None
-            )
+            additional_fields := fields_by_bts.get("JIRA") or fields_by_bts.get("jboss")
         ) is not None:
             for name, value in additional_fields.items():
                 # Additional fields require specific handling logic
