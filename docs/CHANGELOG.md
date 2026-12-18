@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop vulnerability-draft Bugzilla component from flaw filing (OSIDB-5977)
 - Trackers reject linked Affects with components different from Tracker's (OSIDB-5907)
 
+### Removed
+- remove the unused ExploitDB exploit collector (OSIDB-6017)
+- remove the unused Metasploit exploit collector (OSIDB-6018)
+- remove the unused EPSS exploit collector (OSIDB-6019)
+
 ## [5.24.1] - 2026-12-10
 ### Added
 - sync BU label owners to the related OSIM task Contributors (OSIDB-5711)
