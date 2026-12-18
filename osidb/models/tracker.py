@@ -6,7 +6,7 @@ import pghistory
 from django.contrib.postgres import fields
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from django.db.utils import IntegrityError
 from psqlextra.fields import HStoreField
@@ -529,6 +529,7 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
         """
         return bool(self.resolution and DUPLICATE_RESOLUTION_RE.match(self.resolution))
 
+    @transaction.atomic
     def relink_affects(self, target_affects):
         """
         reconcile this tracker's affect links to the given target affects
@@ -542,6 +543,12 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
 
         an affect with no tracker linked is always linked even by a duplicate
         tracker as showing a duplicate is better than showing nothing
+
+        the whole reconciliation is atomic: the link rows and everything
+        derived from them have to land together, and the row lock
+        adjust_classification() takes while re-classifying must cover the link
+        writes it is re-classifying against - every caller already opens a
+        transaction, the decorator only stops this from depending on that
         """
         target = set(target_affects)
         current = set(self.affects.all())
@@ -566,13 +573,26 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
         self.affects.add(*to_link)
 
         # remove/add above are bulk UPDATEs which fire no Affect post_save
-        # signals so the BU labels depending on tracker links are resynced here
+        # signals so everything the links feed is resynced explicitly here:
+        # the BU labels and the flaw workflow classification
         flaw_ids_to_sync = {affect.flaw_id for affect in unlinked | newly_linked}
         if flaw_ids_to_sync:
             from osidb.models import BULabel, Flaw
+            from osidb.signals import signal_pghistory_context
 
             for flaw in Flaw.objects.filter(uuid__in=flaw_ids_to_sync):
                 BULabel.sync_for_flaw(flaw)
+                # the workflow checks tracker links through Flaw.has_trackers
+                # so a link change has to re-classify the flaw - one coalesced
+                # save per flaw rather than one per link change
+                with signal_pghistory_context(
+                    "relink_affects", sender=Tracker, instance=self
+                ):
+                    flaw.save(
+                        auto_timestamps=False,
+                        no_alerts=True,
+                        raise_validation_error=False,
+                    )
 
     @property
     def is_acked(self):

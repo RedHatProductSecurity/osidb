@@ -167,6 +167,20 @@ class WorkflowModel(models.Model):
     team_id = deprecate_field(models.CharField(max_length=8, blank=True))
     classification_meta = models.JSONField(default=list, blank=True)
 
+    # the columns adjust_classification() sets on the instance
+    CLASSIFICATION_FIELDS = frozenset(
+        {
+            "workflow_name",
+            "workflow_state",
+            "classification_meta",
+            "resolved_dt",
+        }
+    )
+
+    # set by adjust_classification() when it actually changed the columns above,
+    # read by save() to decide whether a narrowed write dropped them
+    _classification_adjusted = False
+
     class Meta:
         abstract = True
         indexes = [
@@ -181,9 +195,52 @@ class WorkflowModel(models.Model):
         takes in the pre_save is held through the UPDATE, preventing a concurrent
         writer from clobbering the classification. Bugzilla/Jira sync runs in outer
         mixins after super().save(), so the lock is never held across network I/O.
+
+        Also write back a classification a narrowed save would otherwise drop.
+        Django freezes update_fields before pre_save runs and builds its UPDATE
+        from that frozen list, so the classifier - which runs in pre_save, inside
+        the super() call below - cannot add its own columns to it and they are
+        silently left unwritten.
+
+        Rather than predict in advance whether the classifier will run, let it
+        run and record what it did: it sets _classification_adjusted only when it
+        actually changed the columns, so the follow-up write below is driven by
+        what happened and not by a guess. The write stays inside this
+        transaction, so the row lock taken in the pre_save is still held and no
+        concurrent writer can come between the two statements. It also lands
+        before the mixins further up the MRO read the result - JiraTaskSyncMixin
+        compares the old and new workflow_state after this returns.
         """
+        self._classification_adjusted = False
+
         with transaction.atomic():
             super().save(*args, **kwargs)
+
+            # an empty update_fields is a Django no-op and must stay one
+            update_fields = kwargs.get("update_fields")
+            if (
+                update_fields
+                and self._classification_adjusted
+                and not self.CLASSIFICATION_FIELDS <= set(update_fields)
+            ):
+                type(self)._base_manager.filter(pk=self.pk).update(
+                    **{
+                        field: getattr(self, field)
+                        for field in self.CLASSIFICATION_FIELDS
+                    }
+                )
+
+    def refresh_from_db(self, *args, **kwargs):
+        """
+        reload the instance and drop the stored classification annotation
+
+        workflow_classification is built by Postgres when the row is fetched
+        (see WorkflowModelManager) and refresh_from_db() reloads only concrete
+        fields, so the annotation would survive a refresh as a stale snapshot
+        and the classification getter would keep returning it
+        """
+        super().refresh_from_db(*args, **kwargs)
+        self.__dict__.pop("workflow_classification", None)
 
     def classify(self):
         """computed workflow classification"""
@@ -248,6 +305,9 @@ class WorkflowModel(models.Model):
         must run inside an already-open transaction: this method locks the row to
         re-base and recompute, and that lock must stay held through the caller's
         write to avoid a concurrent writer clobbering the classification.
+
+        Sets _classification_adjusted when it changes the classification columns,
+        so save() can tell whether a narrowed write needs to carry them.
         """
         # Only classify if there is a task associated, otherwise workflow fields
         # should remain empty
@@ -320,6 +380,10 @@ class WorkflowModel(models.Model):
             self.resolved_dt = timezone.now()
         elif not is_done:
             self.resolved_dt = None
+
+        # all four classification columns are now set on the instance - tell
+        # save() so a narrowed write does not leave them behind
+        self._classification_adjusted = True
 
         self.adjust_acls()  # possibly adjust ACLs too
 

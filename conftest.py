@@ -17,6 +17,7 @@ from rest_framework.test import APIClient
 from apps.ace.tasks import HAS_LIB_NEWTOPIA
 from apps.trackers.models import JiraBugIssuetype, JiraProjectFields
 from apps.workflows.signals import classification_changed
+from apps.workflows.workflow import WorkflowFramework
 from osidb.constants import OSIDB_API_VERSION
 from osidb.core import generate_acls, set_user_acls
 from osidb.exceptions import InvalidTestEnvironmentException
@@ -211,6 +212,28 @@ def tokens(ldap_test_username, ldap_test_password):
         format="json",
     )
     return r.data
+
+
+@pytest.fixture(autouse=True)
+def clean_workflows():
+    """
+    clean workflow framework before and after every test
+
+        * before so it is not mixed with some leftovers
+        * after so we do not leave any leftovers
+
+    if we do it only before or only after the tests might behave differently
+    when run in batch than when run alone so better to be safe then sorry
+
+    the framework is a process-wide singleton and tests register throwaway
+    workflows into it, so this has to be repo-wide: a test registering a
+    high-priority stub (osidb/tests/test_snippet.py) would otherwise capture
+    the classification of every test running after it
+    """
+    workflow_framework = WorkflowFramework()
+    workflow_framework._workflows = []
+    yield  # run test here
+    workflow_framework._workflows = []
 
 
 def clear_signal_cache(signal):
