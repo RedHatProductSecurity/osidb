@@ -597,6 +597,27 @@ class TrackerFactory(BaseFactory):
                 self.affects.add(affect)
 
     @classmethod
+    def _generate(cls, strategy, params):
+        """
+        instance generation
+        """
+        # the PS component is expected to match the one of the linked affects
+        # so default it to theirs unless the caller provides it explicitly,
+        # doing it here so that it is part of the initial tracker creation
+        if "ps_component" not in params:
+            ps_component = next(
+                (
+                    affect.ps_component
+                    for affect in (params.get("affects") or [])
+                    if affect.ps_component
+                ),
+                "",
+            )
+            if ps_component:
+                params["ps_component"] = ps_component
+        return super()._generate(strategy, params)
+
+    @classmethod
     def _create(cls, model_class, *args, **kwargs):
         """
         instance creation
