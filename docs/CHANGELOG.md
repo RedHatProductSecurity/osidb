@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The ps_component for Trackers is now a column, instead of a value in meta_attr (OSIDB-5960)
 - Drop vulnerability-draft Bugzilla component from flaw filing (OSIDB-5977)
 - Trackers reject linked Affects with components different from Tracker's (OSIDB-5907)
+- Change 'jboss' to 'JIRA' for bts.name sourced from Product Definitions (OSIDB-5954)
 
 ## [5.24.1] - 2026-12-10
 ### Added

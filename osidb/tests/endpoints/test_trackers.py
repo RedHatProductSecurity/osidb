@@ -26,7 +26,7 @@ class TestEndpointsTrackers:
     tests specific to /trackers endpoint
     """
 
-    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss"])
+    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss", "JIRA"])
     @pytest.mark.parametrize("embargoed", [False, True])
     def test_tracker_create(self, auth_client, test_api_v2_uri, embargoed, bts_name):
         """
@@ -133,7 +133,7 @@ class TestEndpointsTrackers:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert Tracker.objects.count() == 0
 
-    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss"])
+    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss", "JIRA"])
     @pytest.mark.parametrize("operation", ["create", "update"])
     def test_existing_tracker_is_not_stolen(
         self, auth_client, test_api_v2_uri, bts_name, operation
@@ -763,7 +763,7 @@ class TestEndpointsTrackers:
         other_flaw.refresh_from_db()
         assert other_flaw.workflow_state == original_other_state
 
-    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss"])
+    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss", "JIRA"])
     @pytest.mark.parametrize("embargoed", [False, True])
     def test_tracker_update(self, auth_client, test_api_v2_uri, embargoed, bts_name):
         """
@@ -799,7 +799,7 @@ class TestEndpointsTrackers:
         )
         assert response.status_code == 200
 
-    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss"])
+    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss", "JIRA"])
     @pytest.mark.parametrize("embargoed", [False, True])
     def test_tracker_update_link(
         self, auth_client, test_api_v2_uri, embargoed, bts_name
@@ -855,7 +855,7 @@ class TestEndpointsTrackers:
         assert affect1.uuid not in response.data["affects"]
         assert affect2.uuid in response.data["affects"]
 
-    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss"])
+    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss", "JIRA"])
     def test_tracker_delete(self, auth_client, test_api_v2_uri, bts_name):
         """
         Test the deletion of Tracker records via a REST API DELETE request.

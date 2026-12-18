@@ -474,7 +474,7 @@ class TestEndpointsACLs:
             meta_attr={"jira_trackers": json.dumps([{"key": tracker_id}])},
             workflow_state="DONE",
         )
-        bts_name = Tracker.TYPE2BTS[Tracker.TrackerType.JIRA]
+        bts_name = Tracker.TYPE2BTS[Tracker.TrackerType.JIRA][0]
 
         tracker_data = JiraQuerier().get_issue(tracker_id)
         tracker_data.fields.security.name = "Embargoed Security Issue"

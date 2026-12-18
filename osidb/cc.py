@@ -15,6 +15,7 @@ from apps.bbsync.constants import USER_BLACKLIST
 from apps.bbsync.exceptions import ProductDataError
 from apps.bbsync.models import BugzillaComponent
 from osidb.models import Affect, Flaw, PsContact, PsModule, PsUpdateStream
+from osidb.models.ps_module import JIRA_BTS_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +115,7 @@ class BaseAffectCCBuilder:
         if self.bts_name == "bugzilla":
             return contact.bz_username
 
-        elif self.bts_name == "jboss":
+        elif self.bts_name in JIRA_BTS_NAMES:
             return contact.jboss_username
 
         else:
@@ -218,7 +219,7 @@ class JiraAffectCCBuilder(BaseAffectCCBuilder):
         """
         super().__init__(affect, embargoed, bts_name_override)
 
-        if self.ps_module_obj.bts_name != "jboss":
+        if self.ps_module_obj.bts_name not in JIRA_BTS_NAMES:
             raise WrongBtsWithJiraAffectCCBuilderError
 
         # SFM2 uses a thing called "bz_component" even for *jira*-tracked modules.

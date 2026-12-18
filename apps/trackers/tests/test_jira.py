@@ -594,7 +594,7 @@ class TestBothNewOldTrackerJiraQueryBuilder:
         [
             ({}, {}),
             (
-                {"jboss": {"fixVersions": "rhel-8.1.0.z"}},
+                {"JIRA": {"fixVersions": "rhel-8.1.0.z"}},
                 {"fixVersions": [{"name": "rhel-8.1.0.z"}]},
             ),
             (
@@ -638,8 +638,9 @@ class TestBothNewOldTrackerJiraQueryBuilder:
         query_builder.generate_additional_fields()
 
         # Additional fields are optional
-        if "jboss" in additional_fields:
-            for field in additional_fields["jboss"]:
+        bts_key = "JIRA" if "JIRA" in additional_fields else "jboss"
+        if bts_key in additional_fields:
+            for field in additional_fields[bts_key]:
                 jira_field = PS_ADDITIONAL_FIELD_TO_JIRA[field]
                 assert (
                     query_builder.query["fields"][jira_field] == jira_fields[jira_field]

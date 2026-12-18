@@ -10,6 +10,8 @@ from osidb.mixins import NullStrFieldsMixin, ValidateMixin
 
 from .ps_product import PsProduct
 
+JIRA_BTS_NAMES = ("jboss", "JIRA")
+
 
 class PsModule(NullStrFieldsMixin, ValidateMixin):
     # internal primary key
