@@ -542,9 +542,35 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
 
         an affect with no tracker linked is always linked even by a duplicate
         tracker as showing a duplicate is better than showing nothing
+
+        must be called inside a transaction: it locks the flaws of the
+        written affects before the affect rows so the lock order matches
+        unembargo() (see the comment below)
+
+        returns the set of affects whose tracker link the reconciliation
+        writes: every affect linked to or unlinked from this tracker,
+        including affects that only look unchanged in the initial snapshot,
+        as a concurrent sync may re-point them between the snapshot and
+        the write - callers must reclassify the flaws of all written links
+        to match the final link state
         """
         target = set(target_affects)
         current = set(self.affects.all())
+
+        from osidb.models import Flaw
+
+        # lock the flaws of every affect whose link may be written below
+        # before any affect row is locked: unembargo() saves the flaw first
+        # and only then locks its affects (osidb/mixins.py), so this
+        # transaction must take the flaw lock first as well or a concurrent
+        # unembargo of the same flaw can deadlock with the link writes.
+        # pk order keeps concurrent relinks sharing flaws deadlock-free too
+        list(
+            Flaw._base_manager.select_for_update(no_key=True)
+            .filter(pk__in={affect.flaw_id for affect in target | current})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
 
         to_link = set()
         for affect in target:
@@ -569,10 +595,17 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
         # signals so the BU labels depending on tracker links are resynced here
         flaw_ids_to_sync = {affect.flaw_id for affect in unlinked | newly_linked}
         if flaw_ids_to_sync:
-            from osidb.models import BULabel, Flaw
+            from osidb.models import BULabel
 
             for flaw in Flaw.objects.filter(uuid__in=flaw_ids_to_sync):
                 BULabel.sync_for_flaw(flaw)
+
+        # report every affect whose link the bulk writes above touch, not
+        # just the ones that differ from the snapshot: a concurrent sync may
+        # re-point an affect between the snapshot and the write, and the
+        # flaw of such an affect must be reclassified to match the final
+        # link state
+        return unlinked | to_link
 
     @property
     def is_acked(self):
