@@ -79,7 +79,6 @@ INSTALLED_APPS = [
     # --- Collectors ---
     "collectors.bzimport",
     "collectors.cveorg",
-    "collectors.epss",
     "collectors.exploits_cisa",
     "collectors.flaw_labels",
     "collectors.jiraffe",
@@ -265,7 +264,6 @@ LOGGING = {
             for collector_name in [
                 "collectors.bzimport",
                 "collectors.cveorg",
-                "collectors.epss",
                 "collectors.exploits_cisa",
                 "collectors.flaw_labels",
                 "collectors.framework",
