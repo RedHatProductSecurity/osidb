@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - remove the unused ExploitDB exploit collector (OSIDB-6017)
+- remove the unused Metasploit exploit collector (OSIDB-6018)
 
 ## [5.24.1] - 2026-12-10
 ### Added
