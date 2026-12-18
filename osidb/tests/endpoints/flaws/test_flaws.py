@@ -2349,10 +2349,15 @@ class TestEndpointsFlaws:
         assert response.status_code == 200
         assert response.data["selected_cve_description"] == flaw2.mitre_cve_description
 
-    def test_flaw_index(self, auth_client, test_api_v2_uri):
+    def test_flaw_index(self, auth_client, test_api_v2_uri, monkeypatch):
         """
         Test that flaw index returns uuid and local_updated_dt pair
         """
+        # pin the legacy read source explicitly: this test asserts RLS-scoped
+        # rows with legacy timestamps. The watermark-mode index, which is
+        # deliberately not ACL-scoped, is covered in
+        # osidb/tests/endpoints/flaws/test_change_reads.py
+        monkeypatch.setenv("OSIDB_USE_FLAW_WATERMARK", "false")
         flaw1 = FlawFactory(embargoed=False)
         flaw2 = FlawFactory(embargoed=True)
 
@@ -2364,11 +2369,13 @@ class TestEndpointsFlaws:
         assert body[flaw1.uuid] == flaw1.local_updated_dt
         assert body[flaw2.uuid] == flaw2.local_updated_dt
 
-    def test_flaw_cve_index(self, auth_client, test_api_v2_uri):
+    def test_flaw_cve_index(self, auth_client, test_api_v2_uri, monkeypatch):
         """
         Test that flaw index returns cve_id and local_updated_dt pair.
         Flaws w/o CVE ID are skipped.
         """
+        # pin the legacy read source explicitly, see test_flaw_index above
+        monkeypatch.setenv("OSIDB_USE_FLAW_WATERMARK", "false")
         flaw1 = FlawFactory(embargoed=False)
         flaw2 = FlawFactory(embargoed=True)
         FlawFactory(cve_id="")
@@ -2382,10 +2389,14 @@ class TestEndpointsFlaws:
         assert body[flaw1.cve_id] == flaw1.local_updated_dt
         assert body[flaw2.cve_id] == flaw2.local_updated_dt
 
-    def test_flaw_embargoed_index(self, client, test_api_v2_uri):
+    def test_flaw_embargoed_index(self, client, test_api_v2_uri, monkeypatch):
         """
         Test flaw index on embargoed flaw.
         """
+        # pin the legacy read source explicitly: only the flag-off index is
+        # RLS-scoped, so the embargoed flaw is hidden here. The watermark-mode
+        # index deliberately returns it, see test_change_reads.py
+        monkeypatch.setenv("OSIDB_USE_FLAW_WATERMARK", "false")
         flaw1 = FlawFactory(embargoed=False)
         FlawFactory(embargoed=True)
 
