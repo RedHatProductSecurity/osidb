@@ -8,6 +8,7 @@ import logging
 from jira import JIRAError
 
 from apps.trackers.exceptions import BTSException
+from collectors.jiraffe.constants import JIRA_ARCHIVED_PROJECT
 from collectors.jiraffe.core import JiraQuerier
 
 from .constants import JIRA_SERVER
@@ -105,6 +106,41 @@ class TrackerJiraSaver(JiraQuerier):
         return tracker
 
     def update(self, tracker):
+        """Allow local persistence only after positively confirming an archive.
+
+        Resolve the issue's current project rather than its key prefix or product
+        definitions, which can be stale after moves. Successful updates need no
+        additional requests. Authentication, authorization, and transport errors
+        are never treated as archive evidence.
+        """
+        try:
+            self._update_remote(tracker)
+        except (BTSException, JIRAError) as exc:
+            if isinstance(exc, JIRAError) and exc.status_code != 400:
+                raise
+
+            # Query building can fail before the PUT if an archived project's
+            # field metadata is no longer available. Verify that case too.
+            issue = self.jira_conn.issue(tracker.external_system_id, fields="project")
+            project_id = issue.raw.get("fields", {}).get("project", {}).get("id")
+            if not project_id:
+                raise
+            project = self.jira_conn.project(project_id).raw
+            if project.get("archived") is not True or project.get("id") != project_id:
+                raise
+
+            tracker.meta_attr[JIRA_ARCHIVED_PROJECT] = project_id
+            logger.warning(
+                "Skipping Jira update for tracker %s: project %s is archived; saving locally only",
+                tracker.external_system_id,
+                project_id,
+            )
+            return tracker
+
+        tracker.meta_attr.pop(JIRA_ARCHIVED_PROJECT, None)
+        return tracker
+
+    def _update_remote(self, tracker):
         """
         update an existing representation of tracker model in Jira
         """
