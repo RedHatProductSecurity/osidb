@@ -21,7 +21,6 @@ from osidb.tests.factories import (
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
-    PackageFactory,
     PsModuleFactory,
     PsProductFactory,
     PsUpdateStreamFactory,
@@ -117,7 +116,6 @@ class TestCheck:
                     flaw=flaw, issuer=FlawCVSS.CVSSIssuer.NIST
                 ),
             ),
-            ("package_versions", lambda flaw: PackageFactory(flaw=flaw)),
         ],
     )
     def test_relational_property(self, field, factory):

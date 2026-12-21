@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trackers reject linked Affects with components different from Tracker's (OSIDB-5907)
 - Change 'jboss' to 'JIRA' for bts.name sourced from Product Definitions (OSIDB-5954)
 
+### Removed
+- remove the package-versions functionality (OSIDB-6032)
+
 ## [5.24.1] - 2026-12-10
 ### Added
 - sync BU label owners to the related OSIM task Contributors (OSIDB-5711)

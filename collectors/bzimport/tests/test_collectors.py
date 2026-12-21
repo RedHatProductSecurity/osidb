@@ -9,12 +9,11 @@ from collectors.bzimport.collectors import (
     MetadataCollector,
 )
 from collectors.bzimport.constants import BZ_DT_FMT
-from osidb.models import Affect, Flaw, FlawComment, Package, Tracker
+from osidb.models import Affect, Flaw, FlawComment, Tracker
 from osidb.tests.factories import (
     AffectFactory,
     FlawCommentFactory,
     FlawFactory,
-    PackageFactory,
     PsModuleFactory,
     PsProductFactory,
     PsUpdateStreamFactory,
@@ -29,21 +28,17 @@ class TestBugzillaQuerier:
         flaw1 = FlawFactory(title="regular flaw", embargoed=False, bz_id=321)
         flaw2 = FlawFactory(title="testing: flaw", embargoed=False, bz_id=123)
         AffectFactory(flaw=flaw2)
-        PackageFactory(flaw=flaw2)
         FlawCommentFactory(flaw=flaw2)
 
         flaw1 = Flaw.objects.filter(bz_id=321).first()
         flaw2 = Flaw.objects.filter(bz_id=123).first()
         affect = Affect.objects.first()
-        package_version = Package.objects.first()
         comment = FlawComment.objects.first()
 
         assert flaw1 is not None
         assert flaw2 is not None
         assert affect is not None
         assert affect.flaw == flaw2
-        assert package_version is not None
-        assert package_version.flaw == flaw2
         assert comment is not None
         assert comment.flaw == flaw2
 
@@ -58,13 +53,11 @@ class TestBugzillaQuerier:
         flaw1 = Flaw.objects.filter(bz_id=321).first()
         flaw2 = Flaw.objects.filter(bz_id=123).first()
         affect = Affect.objects.first()
-        package_version = Package.objects.first()
         comment = FlawComment.objects.first()
 
         assert flaw1 is not None
         assert flaw2 is None
         assert affect is None
-        assert package_version is None
         assert comment is None
 
 

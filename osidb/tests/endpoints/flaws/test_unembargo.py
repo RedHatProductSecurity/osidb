@@ -16,7 +16,6 @@ from osidb.models import (
     FlawComment,
     FlawCVSS,
     FlawReference,
-    Package,
     Tracker,
 )
 from osidb.tests.factories import (
@@ -27,7 +26,6 @@ from osidb.tests.factories import (
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
-    PackageFactory,
     PsModuleFactory,
     PsUpdateStreamFactory,
     TrackerFactory,
@@ -107,7 +105,6 @@ class TestEndpointsFlawsUnembargo:
         FlawCommentFactory(flaw=flaw)
         FlawCVSSFactory(flaw=flaw, version=FlawCVSS.CVSSVersion.VERSION4)
         FlawReferenceFactory(flaw=flaw)
-        PackageFactory(flaw=flaw)
         ps_module = PsModuleFactory()
         ps_update_stream1 = PsUpdateStreamFactory(ps_module=ps_module)
         ps_update_stream2 = PsUpdateStreamFactory(ps_module=ps_module)
@@ -151,7 +148,6 @@ class TestEndpointsFlawsUnembargo:
                 FlawReference.objects.all(),
                 Affect.objects.all(),
                 AffectCVSS.objects.all(),
-                Package.objects.all(),
                 Tracker.objects.all(),
             )
         )
@@ -165,13 +161,12 @@ class TestEndpointsFlawsUnembargo:
             Affect,
             AffectCVSS,
             Tracker,
-            Package,
         ]
         # Capture the instances now, while every object is visible, so the
         # audit-event assertions below can reuse these Python objects instead
         # of re-querying the source tables under a restricted ACL (which
         # would hide them entirely while the flaw is still embargoed).
-        instances_by_model = {model: list(model.objects.all()) for model in models[:-1]}
+        instances_by_model = {model: list(model.objects.all()) for model in models}
 
         # Capture the pgh_id of every event that exists *before* unembargo.
         # unembargo() saves the root object and bulk-updates the ACLs of the

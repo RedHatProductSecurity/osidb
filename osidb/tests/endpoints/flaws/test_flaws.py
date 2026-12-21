@@ -30,8 +30,6 @@ from osidb.tests.factories import (
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
-    PackageFactory,
-    PackageVerFactory,
     PsModuleFactory,
     PsUpdateStreamFactory,
     TrackerFactory,
@@ -1451,24 +1449,6 @@ class TestEndpointsFlaws:
                 assert is_meta_attr_correct(
                     affect["tracker"].get("meta_attr"), expected_keys["tracker"]
                 )
-
-    def test_flaw_including_package_versions(self, auth_client, test_api_uri):
-        """retrieve flaw with package_versions"""
-        package_versions = PackageFactory()
-        PackageVerFactory(package=package_versions)
-
-        response = auth_client().get(
-            f"{test_api_uri}/flaws/{package_versions.flaw.cve_id}"
-        )
-        assert response.status_code == 200
-        body = response.json()
-
-        assert "package_versions" in body
-        first_package_version = body["package_versions"][0]
-        assert "package" in first_package_version
-
-        assert "versions" in first_package_version
-        assert "3.2.1" == first_package_version["versions"][0]["version"]
 
     def test_flaw_including_classification(self, auth_client, test_api_uri):
         """retrieve flaw with classification data"""

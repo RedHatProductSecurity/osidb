@@ -148,10 +148,6 @@ class ProfilingUser(HttpUser):
     def flaw_acknowledgments(self):
         self._flaw_subresource("acknowledgments")
 
-    @task(2)
-    def flaw_package_versions(self):
-        self._flaw_subresource("package_versions")
-
     # ── Other endpoints ───────────────────────────────────────────────
 
     @task(2)
