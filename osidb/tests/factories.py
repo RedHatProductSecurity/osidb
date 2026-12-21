@@ -26,8 +26,6 @@ from osidb.models import (
     FlawSource,
     Impact,
     NotAffectedJustification,
-    Package,
-    PackageVer,
     PsContact,
     PsModule,
     PsProduct,
@@ -381,30 +379,6 @@ class FlawReferenceFactory(factory.django.DjangoModelFactory):
     acl_write = factory.LazyAttribute(lambda o: o.flaw.acl_write)
 
     flaw = factory.SubFactory(FlawFactory)
-
-
-class PackageFactory(factory.django.DjangoModelFactory):
-    class Meta:
-        model = Package
-
-    package = "package"
-
-    flaw = factory.SubFactory(FlawFactory)
-
-    created_dt = factory.Faker("date_time", tzinfo=UTC)
-    updated_dt = factory.Faker("date_time", tzinfo=UTC)
-
-    # let us inherit the parent flaw ACLs if not specified
-    acl_read = factory.LazyAttribute(lambda o: o.flaw.acl_read)
-    acl_write = factory.LazyAttribute(lambda o: o.flaw.acl_write)
-
-
-class PackageVerFactory(factory.django.DjangoModelFactory):
-    class Meta:
-        model = PackageVer
-
-    version = "3.2.1"
-    package = factory.SubFactory(PackageFactory)
 
 
 class PsContactFactory(factory.django.DjangoModelFactory):

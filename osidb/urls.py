@@ -28,7 +28,6 @@ from .api_views import (
     FlawIntrospectionView,
     FlawLabelV1View,
     FlawLabelView,
-    FlawPackageVersionView,
     FlawReferenceView,
     FlawSuggestionsView,
     FlawV1View,
@@ -60,11 +59,6 @@ router.register(
 )
 router.register(
     r"flaws/(?P<flaw_id>[^/.]+)/cvss_scores", FlawCVSSView, basename="flawcvss"
-)
-router.register(
-    r"flaws/(?P<flaw_id>[^/.]+)/package_versions",
-    FlawPackageVersionView,
-    basename="flawpackageversions",
 )
 router.register(
     r"flaws/(?P<flaw_id>[^/.]+)/references",

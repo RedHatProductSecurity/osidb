@@ -46,7 +46,6 @@ from osidb.models import (
     FlawReference,
     FlawSource,
     Impact,
-    Package,
     Tracker,
 )
 from osidb.sync_manager import SyncManager
@@ -2070,27 +2069,6 @@ class AffectCVSSFilter(InFilterSet, IncludeFieldsFilterSet, ExcludeFieldsFilterS
             + DATE_LOOKUP_EXPRS,
             "uuid": ["exact"],
             "vector": ["exact"],
-        }
-
-
-class FlawPackageVersionFilter(
-    InFilterSet, IncludeFieldsFilterSet, ExcludeFieldsFilterSet
-):
-    class Meta:
-        model = Package
-        fields = {
-            "uuid": ["exact"],
-            "package": ["exact"],
-            "created_dt": ["exact"]
-            + LT_GT_LOOKUP_EXPRS
-            + LTE_GTE_LOOKUP_EXPRS
-            + DATE_LOOKUP_EXPRS,
-            "updated_dt": ["exact"]
-            + LT_GT_LOOKUP_EXPRS
-            + LTE_GTE_LOOKUP_EXPRS
-            + DATE_LOOKUP_EXPRS,
-            # versions fields
-            "versions__version": ["exact"],
         }
 
 

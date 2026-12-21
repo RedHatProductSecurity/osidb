@@ -22,8 +22,6 @@ from osidb.models import (
     FlawReference,
     FlawSource,
     Impact,
-    Package,
-    PackageVer,
     PsModule,
     PsProduct,
     PsUpdateStream,
@@ -613,7 +611,7 @@ class Command(BaseCommand):
             flaws[-1].save(auto_timestamps=False)
 
     # ------------------------------------------------------------------
-    # Related objects (comments, acknowledgments, references, packages)
+    # Related objects (comments, acknowledgments, references)
     # ------------------------------------------------------------------
     def _create_related_objects(self, flaws):
         now = _now()
@@ -692,17 +690,6 @@ class Command(BaseCommand):
                     updated_dt=now,
                 )
 
-            pkg1 = Package.objects.create(
-                flaw=flaws[0],
-                package="kernel",
-                acl_read=acl_read,
-                acl_write=acl_write,
-                created_dt=now,
-                updated_dt=now,
-            )
-            PackageVer.objects.create(package=pkg1, version="5.14.0-362.el9")
-            PackageVer.objects.create(package=pkg1, version="5.14.0-284.el9")
-
         if len(flaws) > 2:
             RT = FlawReference.FlawReferenceType
             acl_read, acl_write = _acls(flaws[2].is_embargoed)
@@ -716,15 +703,6 @@ class Command(BaseCommand):
                 created_dt=now,
                 updated_dt=now,
             )
-            pkg2 = Package.objects.create(
-                flaw=flaws[2],
-                package="httpd",
-                acl_read=acl_read,
-                acl_write=acl_write,
-                created_dt=now,
-                updated_dt=now,
-            )
-            PackageVer.objects.create(package=pkg2, version="2.4.57-8.el9")
 
     # ------------------------------------------------------------------
     # Alerts

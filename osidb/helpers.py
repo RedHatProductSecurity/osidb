@@ -126,7 +126,6 @@ def get_flaw_with_related_objects():
         "affects",
         "comments",
         "cvss_scores",
-        "package_versions",
         "references",
         "labels",
         "alerts",

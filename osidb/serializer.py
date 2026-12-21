@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, Iterable, List, Tuple, Type
 import pghistory
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import BadRequest, ValidationError
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -40,8 +40,6 @@ from osidb.models import (
     FlawLabel,
     FlawReference,
     Impact,
-    Package,
-    PackageVer,
     Profile,
     PsUpdateStream,
     Tracker,
@@ -51,7 +49,6 @@ from osidb.models.affect import NotAffectedJustification
 from osidb.signals import signal_pghistory_context
 from osidb.sync_manager import SyncManager
 
-from .exceptions import DataInconsistencyException
 from .helpers import (
     differ,
     get_bugzilla_api_key,
@@ -943,36 +940,6 @@ class CommentSerializer(AlertMixinSerializer, TrackingMixinSerializer):
         )
 
 
-class BugzillaBareSyncMixinSerializer(BugzillaAPIKeyMixin, serializers.ModelSerializer):
-    """
-    Serializer mixin class implementing special handling of model saving
-    required to perform Bugzilla sync as part of the save procedure.
-    This class is intended for serializer classes that instantiate and update
-    the models themselves and only need the mixin for the special bugzilla sync
-    save behavior.
-    """
-
-    def create(self, instance):
-        """
-        Sync the already-created instance to bugzilla and sync&save it back to
-        the database.
-        """
-        instance.save(bz_api_key=self.get_bz_api_key())
-        return instance
-
-    def update(self, instance):
-        """
-        Sync the already-created instance to bugzilla and sync&save it back to
-        the database.
-        """
-        instance.save(bz_api_key=self.get_bz_api_key())
-        return instance
-
-    class Meta:
-        model = BugzillaSyncMixin
-        abstract = True
-
-
 class BugzillaSyncMixinSerializer(BaseSerializer, BugzillaAPIKeyMixin):
     """
     serializer mixin class implementing special handling of the models
@@ -1532,27 +1499,6 @@ class TrackerV1Serializer(TrackerSerializer):
         )
 
 
-class PackageVerSerializer(serializers.ModelSerializer):
-    """
-    PackageVer model serializer for read-only use in FlawSerializer via
-    PackageVerSerializer.
-    """
-
-    class Meta:
-        model = PackageVer
-        fields = ["version"]
-
-
-class PackageSerializer(AlertMixinSerializer):
-    """package_versions (Package model) serializer for read-only use in FlawSerializer."""
-
-    versions = PackageVerSerializer(many=True)
-
-    class Meta:
-        model = Package
-        fields = ["package", "versions"] + AlertMixinSerializer.Meta.fields
-
-
 # Written with Claude Code (claude-opus-5).
 def tracker_ids_by_flaw(flaw_ids):
     """
@@ -1672,244 +1618,6 @@ class FlawAcknowledgmentPutSerializer(FlawAcknowledgmentSerializer):
 
 @extend_schema_serializer(exclude_fields=["flaw", "updated_dt"])
 class FlawAcknowledgmentPostSerializer(FlawAcknowledgmentSerializer):
-    # Extra serializer for POST request as there is no last update
-    # timestamp but we need to make the field mandatory otherwise.
-    # Flaw shouldn't be required in the body (already included in the path).
-    pass
-
-
-class FlawVersionSerializer(
-    IncludeExcludeFieldsMixin,
-):
-    """PackageVer serializer used by FlawPackageVersionSerializer."""
-
-    class Meta:
-        model = PackageVer
-        fields = ["version"]
-
-
-class FlawPackageVersionSerializerMixin:
-    """
-    This mixin enables FlawPackageVersionSerializer to insert Package (and
-    nested PackageVer) deserialization into the MRO between ACLMixinSerializer
-    and BugzillaBareSyncMixinSerializer.
-
-    Performs deserialization of PackageVer nested within Package because
-    Django doesn't provide out-of-the-box nested write serialization.
-    """
-
-    def create(self, validated_data):
-        """
-        Handles POST HTTP to add one or more package versions to the specified Flaw.
-
-        # - Package and version are treated as a unit, so even if the given
-        #   package name is already tracked, the version(s) provided in the
-        #   request are added.
-        # - If a package & version already exist, it is not touched and the POST
-        #   request returns the UUID of the respective Package object.
-        # - If a package already exists, but some of the versions provided in the
-        #   request don't, the Package object is preserved, its existing versions
-        #   are preserved and the versions provided in the request are added.
-        """
-
-        # NOTE: This method needs to have _apply_acls() from
-        #       FlawPackageVersionACLMixinSerializer.create() already executed at this point.
-        #       This is ensured by the MRO of
-        #       FlawPackageVersionSerializer.create().
-
-        versions = validated_data.pop("versions")
-
-        package_instance = Package.objects.create_package(**validated_data)
-        for version in versions:
-            version = version["version"]
-            PackageVer.objects.get_or_create(
-                version=version,
-                package=package_instance,
-            )
-
-        # NOTE: Bugzilla sync needs to have the equivalent of these 2 lines from
-        #       BugzillaBareSyncMixinSerializer.create() executed before the return:
-        #           bzkey = self._BugzillaBareSyncMixinSerializer__get_bz_api_key()
-        #           package_instance.save(bz_api_key=bzkey)
-        #       This is ensured by the MRO of
-        #       FlawPackageVersionSerializer.create() and the following line:
-        package_instance = super().create(package_instance)
-
-        return package_instance
-
-    def update(self, retrieved_package_instance, validated_data):
-        """
-        Handles PUT HTTP to perform update of the requested Package instance and of
-        the associated PackageVer instances.
-
-        # - The UUID of the Package instance is provided in the URL of the HTTP
-        #   request. This instance is updated based on the data provided in the request.
-        # - If the package name changes, the UUID of the Package instance changes.
-        # - If the package name in the request collides with another already-existing
-        #   Package object, the request-supplied UUID is deleted and the returned UUID
-        #   is the UUID of the Package object with the request-supplied package name.
-        # - Versions are replaced by the versions provided in the request.
-        """
-
-        # NOTE: This method needs to have _unembargo_if_requested() from
-        #       FlawPackageVersionACLMixinSerializer.update() already executed at this point.
-        #       This is ensured by the MRO of
-        #       FlawPackageVersionSerializer.update().
-
-        versions = validated_data.pop("versions")
-        package = validated_data.pop("package")
-        flaw = validated_data.pop("flaw")
-
-        # NOTE: "package_instance" contains request-provided "updated_dt",
-        #       but "retrieved_package_instance" contains database-stored
-        #       "updated_dt".
-        # NOTE: We must continue with "package_instance" so that TrackingMixin
-        #       validates the "updated_dt" timestamp correctly.
-        # NOTE: "retrieved_package_instance" was found based on UUID, whereas
-        #       "package_instance" is searched based on (flaw, package).
-        package_instance = Package.objects.create_package(
-            flaw=flaw,
-            package=package,
-            **validated_data,
-        )
-        if package_instance.uuid != retrieved_package_instance.uuid:
-            # The package name got changed in the request.
-            # Delete retrieved_package_instance.
-            # Package_instance is either new, or it is an existing Package
-            # instance if the name got changed to an already-existing one.
-            retrieved_package_instance.versions.all().delete()
-            retrieved_package_instance.delete()
-
-        # remove all the existing versions
-        package_instance.versions.all().delete()
-        # replace them
-        for version in versions:
-            version = version["version"]
-            PackageVer.objects.get_or_create(
-                version=version,
-                package=package_instance,
-            )
-
-        # NOTE: Bugzilla sync needs to have the equivalent of these 2 lines from
-        #       BugzillaBareSyncMixinSerializer.update() executed before the return:
-        #           bzkey = self._BugzillaBareSyncMixinSerializer__get_bz_api_key()
-        #           package_instance.save(bz_api_key=bzkey)
-        #       This is ensured by the MRO of
-        #       FlawPackageVersionSerializer.update() and the following line:
-        try:
-            package_instance = super().update(package_instance)
-        # TODO remove explicit 400 in favor of implicit 409
-        # however it is not completely straight forward here
-        # as it seems to break atomicity which is not acceptable
-        except DataInconsistencyException as e:
-            # translate internal exception into Django serializable
-            raise BadRequest(
-                "Received model contains non-refreshed and outdated data! "
-                "It has been probably edited by someone else in the meantime"
-            ) from e
-
-        return package_instance
-
-
-# TODO I split the ACLMixinSerializer into two for now
-# as the PackageVersion specifics are not compatible with
-# the fixed way the serializers should work (calling save
-# just once using proper arguments and not multiple times)
-# and the specifics are too complicated and fitting them
-# into the same right base class would make it ugly
-class FlawPackageVersionACLMixinSerializer(serializers.ModelSerializer):
-    """
-    ACLMixin class serializer
-    translates embargoed boolean to ACLs
-    """
-
-    embargoed = serializers.BooleanField(
-        help_text=(
-            "The embargoed boolean attribute is technically read-only as it just indirectly "
-            "modifies the ACLs but is mandatory as it controls the access to the resource."
-        ),
-    )
-    visibility = serializers.ChoiceField(
-        choices=ACLMixinVisibility,
-        read_only=True,
-        help_text="The visibility level of the resource based on ACL read groups.",
-    )
-
-    class Meta:
-        abstract = True
-        fields = ["embargoed", "visibility"]
-        model = ACLMixin
-
-    def validate_embargoed(self, embargoed: bool):
-        acl = ACL.EMBARGO if embargoed else ACL.PUBLIC
-        user_groups = [
-            group.name for group in self.context["request"].user.groups.all()
-        ]
-
-        can_read = any(group in acl.read for group in user_groups)
-        can_write = any(group in acl.write for group in user_groups)
-
-        if not can_read:
-            raise serializers.ValidationError(
-                f"Cannot provide access without being a member of at least one of the following LDAP group(s): {','.join(acl.read)}"
-            )
-        if not can_write:
-            raise serializers.ValidationError(
-                f"Cannot provide access without being a member of at least one of the following LDAP group(s): {','.join(acl.write)}"
-            )
-        return embargoed
-
-    def create(self, validated_data):
-        self._parse_embargo_request_to_acls(validated_data, validated_data["embargoed"])
-        return super().create(validated_data)
-
-    def update(self, instance, validated_data):
-        self._unembargo_if_requested(validated_data, instance)
-        return super().update(instance, validated_data)
-
-    def _parse_embargo_request_to_acls(
-        self, validated_data: dict, embargoed: bool
-    ) -> None:
-        acl = ACL.EMBARGO if embargoed else ACL.PUBLIC
-        validated_data["acl_read"] = acl.uuid_read
-        validated_data["acl_write"] = acl.uuid_write
-
-    def _unembargo_if_requested(self, validated_data: dict, instance) -> None:
-        validated_data["acl_read"] = instance.acl_read
-        validated_data["acl_write"] = instance.acl_write
-        if validated_data.get("embargoed") is False and instance.is_embargoed:
-            self._parse_embargo_request_to_acls(validated_data, False)
-
-
-class FlawPackageVersionSerializer(
-    FlawPackageVersionACLMixinSerializer,
-    FlawPackageVersionSerializerMixin,
-    BugzillaBareSyncMixinSerializer,
-    IncludeExcludeFieldsMixin,
-    TrackingMixinSerializer,
-):
-    """Package model serializer"""
-
-    versions = FlawVersionSerializer(many=True)
-
-    class Meta:
-        model = Package
-        fields = (
-            ["package", "versions", "flaw", "uuid"]
-            + ACLMixinSerializer.Meta.fields
-            + TrackingMixinSerializer.Meta.fields
-        )
-
-
-@extend_schema_serializer(exclude_fields=["flaw"])
-class FlawPackageVersionPutSerializer(FlawPackageVersionSerializer):
-    # Extra serializer for PUT request because flaw shouldn't be
-    # required in the body (already included in the path).
-    pass
-
-
-@extend_schema_serializer(exclude_fields=["flaw", "updated_dt"])
-class FlawPackageVersionPostSerializer(FlawPackageVersionSerializer):
     # Extra serializer for POST request as there is no last update
     # timestamp but we need to make the field mandatory otherwise.
     # Flaw shouldn't be required in the body (already included in the path).
@@ -2468,7 +2176,6 @@ class FlawSerializer(
     acknowledgments = FlawAcknowledgmentSerializer(many=True, read_only=True)
     references = FlawReferenceSerializer(many=True, read_only=True)
     cvss_scores = FlawCVSSSerializer(many=True, read_only=True)
-    package_versions = PackageSerializer(many=True, read_only=True)
     upstream_data = UpstreamDataSerializer(many=True, read_only=True)
 
     requires_cve_description = serializers.SerializerMethodField()
@@ -2568,7 +2275,6 @@ class FlawSerializer(
                 "meta_attr",
                 "aegis_meta",
                 "assist_meta",
-                "package_versions",
                 "acknowledgments",
                 "references",
                 "cvss_scores",

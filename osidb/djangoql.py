@@ -19,7 +19,6 @@ from osidb.models import (
     FlawCVSS,
     FlawLabel,
     FlawReference,
-    Package,
     Tracker,
 )
 
@@ -90,7 +89,6 @@ class FlawQLSchema(DjangoQLSchema):
         FlawLabel,
         FlawCVSS,
         FlawReference,
-        Package,
         Tracker,
     )
 

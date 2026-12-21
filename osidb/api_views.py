@@ -114,7 +114,6 @@ from .filters import (
     FlawCommentFilter,
     FlawCVSSFilter,
     FlawFilter,
-    FlawPackageVersionFilter,
     FlawQLSchema,
     FlawReferenceFilter,
     FlawV1Filter,
@@ -154,9 +153,6 @@ from .serializer import (
     FlawLabelPostSerializer,
     FlawLabelPutSerializer,
     FlawLabelSerializer,
-    FlawPackageVersionPostSerializer,
-    FlawPackageVersionPutSerializer,
-    FlawPackageVersionSerializer,
     FlawPostSerializer,
     FlawPutSerializer,
     FlawReferencePostSerializer,
@@ -952,8 +948,6 @@ class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
         "comments__alerts",
         "cvss_scores",
         "cvss_scores__alerts",
-        "package_versions",
-        "package_versions__alerts",
         "references",
         "references__alerts",
         "labels",
@@ -979,7 +973,6 @@ class FlawView(RudimentaryUserPathLoggingMixin, BulkHistoryMixin, ModelViewSet):
         "acknowledgments": ("acknowledgments", "acknowledgments__alerts"),
         "comments": ("comments", "comments__alerts"),
         "cvss_scores": ("cvss_scores", "cvss_scores__alerts"),
-        "package_versions": ("package_versions", "package_versions__alerts"),
         "references": ("references", "references__alerts"),
         "labels": ("labels",),
         "alerts": ("alerts",),
@@ -1105,7 +1098,6 @@ class FlawV1View(FlawView):
         "alerts",
         "comments",
         "cvss_scores",
-        "package_versions",
         "references",
         "labels",
         "upstream_data",
@@ -1512,29 +1504,6 @@ class FlawCommentView(
         # Set creator field to current user safely
         request.data["creator"] = getattr(request.user, "email", "")
         return super().create(request, *args, **kwargs)
-
-
-@include_exclude_fields_extend_schema_view
-@extend_schema_view(
-    create=extend_schema(
-        request=FlawPackageVersionPostSerializer,
-        parameters=[bz_api_key_param],
-    ),
-    update=extend_schema(
-        request=FlawPackageVersionPutSerializer,
-        parameters=[bz_api_key_param],
-    ),
-)
-class FlawPackageVersionView(
-    RudimentaryUserPathLoggingMixin,
-    SubFlawViewGetMixin,
-    SubFlawViewDestroyMixin,
-    ModelViewSet,
-):
-    serializer_class = FlawPackageVersionSerializer
-    filterset_class = FlawPackageVersionFilter
-    http_method_names = get_valid_http_methods(ModelViewSet)
-    permission_classes = [IsAuthenticatedOrReadOnly]
 
 
 def _prepare_affect_for_bulk(instance, flaw, ps_update_stream_map):
@@ -2318,7 +2287,6 @@ class TrackerV1View(TrackerView):
                     "flawcomment",
                     "flawacknowledgment",
                     "flawreference",
-                    "package",
                     "snippet",
                     "tracker",
                 ],

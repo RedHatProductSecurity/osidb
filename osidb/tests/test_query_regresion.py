@@ -14,7 +14,6 @@ from osidb.tests.factories import (
     FlawCVSSFactory,
     FlawFactory,
     FlawReferenceFactory,
-    PackageFactory,
     PsModuleFactory,
     PsUpdateStreamFactory,
     TrackerFactory,
@@ -640,10 +639,6 @@ def collect_alerts(node, found):
 
 # Alert-bearing objects built per flaw by TestFlawListAlertsNPlusOne, keyed by
 # the name used to declare which of them a request variant must render.
-#
-# "package" is deliberately absent: PackageSerializer renders no `uuid`, so a
-# package cannot be matched by uuid in the response. Packages are still covered
-# by the per-object query assertion.
 ALERT_CATEGORIES = (
     "flaw",
     "affect",
@@ -715,7 +710,6 @@ class TestFlawListAlertsNPlusOne:
             add_alert("reference", FlawReferenceFactory(flaw=flaw))
             add_alert("acknowledgment", FlawAcknowledgmentFactory(flaw=flaw))
             add_alert("upstream_data", UpstreamDataFactory(flaw=flaw))
-            add_alert("package", PackageFactory(flaw=flaw))
 
         # every alert an object has is valid here: validation alerts are written
         # by save() right after it bumps last_validated_dt, and add_alert() runs
@@ -750,7 +744,7 @@ class TestFlawListAlertsNPlusOne:
             # which go through the view's prefetches.
             (
                 "include_fields=uuid,comments,cvss_scores,references,"
-                "acknowledgments,package_versions,upstream_data",
+                "acknowledgments,upstream_data",
                 categories_except("flaw", "affect", "affect_cvss"),
             ),
         ],

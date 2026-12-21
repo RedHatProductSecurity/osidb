@@ -30,8 +30,6 @@ __all__ = (
     "FlawSource",
     "Impact",
     "NotAffectedJustification",
-    "Package",
-    "PackageVer",
     "ProductFamilyLabel",
     "ProductFamilyLabelDefinition",
     "Profile",
@@ -63,5 +61,4 @@ from .flaw.label import (
 )
 from .flaw.reference import FlawReference
 from .flaw.upstream import UpstreamData
-from .package_versions import Package, PackageVer
 from .tracker import Tracker
