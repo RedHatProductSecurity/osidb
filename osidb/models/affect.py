@@ -647,6 +647,7 @@ class Affect(
         Prevent an AFFECTED:DELEGATED affect whose aggregated impact is below the
         minimum impact configured on its PS update stream. An affect below the
         threshold must be set as DEFER instead to avoid undesired tracker filing.
+        Approved KEVs and major incidents are exempt from this rule.
 
         A newly introduced below-threshold ones are hard-rejected
         and must be set as DEFER instead. An affect that was already
@@ -662,10 +663,10 @@ class Affect(
         ps_update_stream = PsUpdateStream.objects.filter(
             name=self.ps_update_stream
         ).first()
-        if ps_update_stream is None or not ps_update_stream.impact:
+        if ps_update_stream is None:
             return
 
-        if self.aggregated_impact < Impact(ps_update_stream.impact):
+        if self.is_below_stream_impact(ps_update_stream):
             message = (
                 f"Affect ({self.uuid}) for {self.ps_update_stream}/{self.ps_component} is "
                 f"AFFECTED:DELEGATED: impact {self.aggregated_impact.value or 'NOVALUE'} is below "
@@ -883,6 +884,20 @@ class Affect(
         else:
             return Impact(self.impact)
 
+    def is_below_stream_impact(self, ps_update_stream: PsUpdateStream) -> bool:
+        """
+        check whether the aggregated impact is below the minimum impact
+        configured for the given PS update stream
+
+        approved KEVs and major incidents are exempt from the threshold
+        as they are tracked across all supported streams regardless of impact
+        """
+        return (
+            bool(ps_update_stream.impact)
+            and self.aggregated_impact < Impact(ps_update_stream.impact)
+            and not self.flaw.is_kev_or_major_incident
+        )
+
     @property
     def delegated_resolution(self):
         """affect delegated resolution based on the resolution of its related tracker"""
@@ -1051,9 +1066,9 @@ class Affect(
             # AFFECTED/DEFER — impact below the stream's configured minimum impact.
             # A stream may declare the lowest impact for which trackers are filed;
             # affects below that threshold are deferred (no tracker).
-            if ps_update_stream_obj.impact and impact < Impact(
-                ps_update_stream_obj.impact
-            ):
+            # Approved KEVs and major incidents are exempt as they are
+            # tracked across all supported streams regardless of impact.
+            if self.is_below_stream_impact(ps_update_stream_obj):
                 self.resolution = self.AffectResolution.DEFER
                 self.affectedness_explanation = (
                     f"Impact {impact.value or 'NOVALUE'} is below the minimum impact "

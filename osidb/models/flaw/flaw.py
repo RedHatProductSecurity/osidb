@@ -990,6 +990,17 @@ class Flaw(
         )
 
     @property
+    def is_kev_or_major_incident(self) -> bool:
+        """
+        approved KEVs and major incidents are tracked and remediated
+        across all supported streams regardless of impact
+        """
+        return self.major_incident_state in (
+            self.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            self.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        )
+
+    @property
     def api_url(self):
         """return osidb api url"""
         return f"/api/{OSIDB_API_VERSION}/{self.uuid}"
