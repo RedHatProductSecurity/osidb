@@ -41,6 +41,7 @@ from osidb.models import (
     AffectV1,
     Flaw,
     FlawAcknowledgment,
+    FlawChangeEvent,
     FlawComment,
     FlawCVSS,
     FlawReference,
@@ -49,6 +50,7 @@ from osidb.models import (
     Package,
     Tracker,
 )
+from osidb.models.flaw.change_event import FlawWatermarkSettings
 from osidb.sync_manager import SyncManager
 
 from .datetime_utils import parse_relative_datetime
@@ -743,12 +745,22 @@ class FlawFilter(
         """
         Returns a Flaw if it or any of its affects/trackers have been updated after `value`
         """
+        if FlawWatermarkSettings().use_flaw_watermark:
+            # Only care about the lower bound here; this composes with
+            # changed_before_filter, which independently constrains the same
+            # latest event timestamp from above.
+            return FlawChangeEvent.objects.changed_after(queryset, value)
         return queryset.filter(local_updated_dt__gte=value)
 
     def changed_before_filter(self, queryset, name, value):
         """
         Returns a Flaw if it or any of its affects/trackers have been updated before `value`
         """
+        if FlawWatermarkSettings().use_flaw_watermark:
+            # Only care about the upper bound here; this composes with
+            # changed_after_filter, which independently constrains the same
+            # latest event timestamp from below.
+            return FlawChangeEvent.objects.changed_before(queryset, value)
         return queryset.filter(local_updated_dt__lte=value)
 
     def flaw_has_no_non_community_affects_trackers_filter(self, queryset, name, value):
@@ -1182,7 +1194,9 @@ class FlawV1Filter(FlawFilter):
         # NOTE: This is a hack to solve the potential issue of the materialized view having stale data,
         # which updates every 5 minutes. By getting flaws which were updated 5 minutes before the given value,
         # we ensure that we don't miss any flaws that were updated in that time window and maybe had stale data.
-        return queryset.filter(local_updated_dt__gte=value - timedelta(minutes=5))
+        return super().changed_after_filter(
+            queryset, name, value - timedelta(minutes=5)
+        )
 
     class Meta:
         """
