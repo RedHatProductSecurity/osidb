@@ -1,13 +1,17 @@
+from collections import defaultdict
 from typing import Tuple
 
 import requests
+from celery.utils.log import get_task_logger
 from django.conf import settings
 from django.db import transaction
 from django.utils.timezone import datetime, make_aware
 from requests_gssapi import HTTPSPNEGOAuth
 
-from osidb.helpers import ensure_list, get_model_fields
-from osidb.models import PsContact, PsModule, PsProduct, PsUpdateStream
+from osidb.exceptions import DataInconsistencyException
+from osidb.helpers import bypass_rls, ensure_list, get_model_fields
+from osidb.models import Affect, Flaw, PsContact, PsModule, PsProduct, PsUpdateStream
+from osidb.signals import signal_pghistory_context
 
 from .constants import (
     PRODUCT_DEFINITIONS_REPO_BRANCH,
@@ -15,6 +19,8 @@ from .constants import (
     PROPERTIES_MAP,
     PS_UPDATE_STREAM_RELATIONSHIP_TYPE,
 )
+
+logger = get_task_logger(__name__)
 
 # GitLab URL to specific branch
 PRODUCT_DEFINITIONS_URL = "/".join(
@@ -190,3 +196,70 @@ def sync_product_definitions(
     # Modules, but from Module there is no way of telling
     # to which Product it relates to
     sync_ps_products_modules(ps_products, ps_modules)
+
+
+def get_inactive_stream_delegated_affects():
+    """
+    return the affects awaiting a tracker on a stream which is no longer active
+    """
+    inactive_stream_names = PsUpdateStream.objects.filter(
+        active_to_ps_module__isnull=True
+    ).values_list("name", flat=True)
+    return Affect.objects.filter(
+        affectedness=Affect.AffectAffectedness.AFFECTED,
+        resolution=Affect.AffectResolution.DELEGATED,
+        tracker__isnull=True,
+        ps_update_stream__in=inactive_stream_names,
+    )
+
+
+@bypass_rls
+def close_inactive_stream_delegated_affects():
+    affects_by_flaw = defaultdict(list)
+    for affect in get_inactive_stream_delegated_affects():
+        affects_by_flaw[affect.flaw_id].append(affect)
+    closed_count = 0
+    for flaw_id, affects in affects_by_flaw.items():
+        try:
+            with transaction.atomic():
+                flaw = Flaw.objects.select_for_update(no_key=True).get(pk=flaw_id)
+                current_affects = Affect.objects.select_for_update(no_key=True).filter(
+                    uuid__in=[a.uuid for a in affects],
+                    affectedness=Affect.AffectAffectedness.AFFECTED,
+                    resolution=Affect.AffectResolution.DELEGATED,
+                    tracker__isnull=True,
+                    ps_update_stream__in=PsUpdateStream.objects.filter(
+                        active_to_ps_module__isnull=True
+                    ).values_list("name", flat=True),
+                )
+                closed = []
+                for affect in current_affects:
+                    affect.resolution = Affect.AffectResolution.OOSS
+                    affect.affectedness_explanation = (
+                        f"Stream '{affect.ps_update_stream}' is no longer active. "
+                        "Resolution set to OOSS."
+                    )
+                    affect._auto_resolved = True
+                    try:
+                        with affect.defer_flaw_save():
+                            affect.save(no_alerts=True, raise_validation_error=False)
+                    except DataInconsistencyException:
+                        logger.warning("Skipped outdated affect %s", affect.uuid)
+                        continue
+                    closed.append(affect)
+                if closed:
+                    with signal_pghistory_context(
+                        "update_local_updated_dt_affect",
+                        sender=Affect,
+                        instance=[str(a.uuid) for a in closed],
+                    ):
+                        flaw.save(
+                            auto_timestamps=False,
+                            no_alerts=True,
+                            raise_validation_error=False,
+                        )
+            closed_count += len(closed)
+        except Exception:
+            logger.exception("Failed to close affects of flaw %s", flaw_id)
+    logger.info("Closed %d affects on inactive streams as OOSS", closed_count)
+    return closed_count
