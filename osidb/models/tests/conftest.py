@@ -1,5 +1,6 @@
 import pytest
 
+from osidb.models import Flaw
 from osidb.models.flaw.cvss import FlawCVSS
 from osidb.models.ps_constants import UbiPackage
 from osidb.tests.factories import (
@@ -198,7 +199,11 @@ def flaw_with_cvss():
     """
 
     def _make(impact, cvss_vector=None):
-        flaw = FlawFactory(impact=impact)
+        # deterministic incident state so stream impact threshold tests
+        # are not affected by the KEV/MI exemption
+        flaw = FlawFactory(
+            impact=impact, major_incident_state=Flaw.FlawMajorIncident.NOVALUE
+        )
         if cvss_vector is not None:
             FlawCVSSFactory(
                 flaw=flaw,

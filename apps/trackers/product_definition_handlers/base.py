@@ -31,9 +31,9 @@ class ProductDefinitionRules:
 
         # Do not offer streams whose configured minimum impact is above the
         # affect's aggregated impact - no tracker should be filed below the threshold.
-        if ps_update_stream.impact and affect.aggregated_impact < Impact(
-            ps_update_stream.impact
-        ):
+        # Approved KEVs and major incidents are exempt as they are
+        # tracked across all supported streams regardless of impact.
+        if affect.is_below_stream_impact(ps_update_stream):
             return None
 
         if (
