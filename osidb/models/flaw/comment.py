@@ -6,10 +6,21 @@ from django.db import models
 
 from apps.bbsync.mixins import BugzillaSyncMixin
 from osidb.mixins import ACLMixin, AlertMixin, TrackingMixin
+from osidb.watermark_triggers import track_flaw_changes
 
 from .flaw import Flaw
 
 
+@track_flaw_changes(
+    exclude=(
+        "acl_read",
+        "acl_write",
+        "embargoed",
+        "created_dt",
+        "updated_dt",
+        "last_validated_dt",
+    ),
+)
 @pghistory.track(
     pghistory.InsertEvent(),
     pghistory.UpdateEvent(),

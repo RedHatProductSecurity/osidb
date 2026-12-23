@@ -32,6 +32,7 @@ from osidb.mixins import (
 )
 from osidb.models.fields import CVEIDField, PURLField
 from osidb.query_sets import CustomQuerySetUpdatedDt
+from osidb.watermark_triggers import track_flaw_changes
 
 from .abstract import CVSS, Impact
 from .flaw.flaw import Flaw
@@ -181,6 +182,19 @@ class AffectQuerySet(AffectQuerySetExploitExtension):
         return self.exclude(ps_update_stream__in=hummingbird_ps_update_stream_names())
 
 
+@track_flaw_changes(
+    exclude=(
+        "acl_read",
+        "acl_write",
+        "embargoed",
+        "created_dt",
+        "updated_dt",
+        "last_validated_dt",
+        "resolved_dt",
+        "meta_attr",
+        "assist_meta",
+    ),
+)
 @pghistory.track(
     pghistory.InsertEvent(),
     pghistory.UpdateEvent(),
@@ -1459,6 +1473,17 @@ class AffectCVSSManager(TrackingMixinManager):
             )
 
 
+@track_flaw_changes(
+    parent="affect.flaw",
+    exclude=(
+        "acl_read",
+        "acl_write",
+        "embargoed",
+        "created_dt",
+        "updated_dt",
+        "last_validated_dt",
+    ),
+)
 @pghistory.track(
     pghistory.InsertEvent(),
     pghistory.UpdateEvent(),
