@@ -11,6 +11,7 @@ from osidb.models import PsContact, PsModule, PsProduct, PsUpdateStream
 
 from .core import (
     PRODUCT_DEFINITIONS_URL,
+    close_inactive_stream_delegated_affects,
     fetch_product_definitions,
     sanitize_product_definitions,
     sync_product_definitions,
@@ -59,4 +60,8 @@ def product_definitions_collector(collector_obj) -> None:
 
     collector_obj.store(updated_until_dt=timezone.now())
     logger.info("Product Definitions sync was successful.")
+
+    # the sweep relies on the freshly synced update streams
+    close_inactive_stream_delegated_affects()
+
     return f"The run of {collector_obj.name} finished."
