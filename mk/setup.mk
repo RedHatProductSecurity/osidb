@@ -54,7 +54,6 @@ setup-worktree:
 dev-env:
 	@echo -n "This will check installed RPMs, create certificate files within the current directory, build local podman images, and create a python venv within the current directory. Continue? [y/N]" && read ans && [ $${ans:-N} = y ]
 	$(MAKE) dev-rpm-install
-	$(MAKE) check-reg
 	$(MAKE) generate_local_pg_tls_cert
 	$(MAKE) build
 	$(MAKE) venv
@@ -109,7 +108,7 @@ upgrade-dep: check-venv-active
 ### Update installed python packages based on uv.lock both in local venv and in all containers
 #***********************************
 .PHONY : apply-uv-sync
-apply-uv-sync: check-reg check-venv sync-deps
+apply-uv-sync: check-venv sync-deps
 	@echo ">appyling uv sync on osidb-service"
 	$(compose) exec osidb-service uv sync --frozen --no-dev
 	@echo ">appyling uv sync on celery replica 1"
@@ -128,7 +127,7 @@ apply-uv-sync: check-reg check-venv sync-deps
 ### Sync dev dependencies into osidb-service (e.g. for django-silk profiling)
 #***********************************
 .PHONY : apply-uv-dev-sync
-apply-uv-dev-sync: check-reg check-venv sync-deps
+apply-uv-dev-sync: check-venv sync-deps
 	@echo ">syncing dev dependencies into osidb-service"
 	$(compose) exec osidb-service uv sync --frozen
 

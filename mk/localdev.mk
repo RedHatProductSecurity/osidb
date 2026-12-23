@@ -23,7 +23,7 @@ start-local-gunicorn: check-venv generate_local_pg_tls_cert compose-up start_gun
 #***********************************
 # FYI, relevant useful targets: shell-local, command-local
 .PHONY : start-local-psql
-start-local-psql: check-reg check-venv generate_local_pg_tls_cert
+start-local-psql: check-venv generate_local_pg_tls_cert
 	@echo ">starting osidb-data"
 	@$(podman) compose -f docker-compose.yml start osidb-data
 	@while ! $(compose) exec osidb-data bash -c "( pg_isready >/dev/null 2>&1 )" 2>/dev/null ; do echo ">waiting for osidb-data" ; sleep 2 ; done
