@@ -131,6 +131,26 @@ scripts/update_release.sh X.Y.Z
 
 ## Custom management commands
 
+### create_cveorg_flaw
+
+Manually create flaws for one or more CVE IDs from the CVE.org repository:
+
+```bash
+python3 manage.py create_cveorg_flaw CVE-2024-0181
+```
+
+CVEs assigned by blocklisted CNAs are skipped by default. To process them
+explicitly, use `--ignore-cna-blocklist`:
+
+```bash
+python3 manage.py create_cveorg_flaw --ignore-cna-blocklist CVE-2018-9208
+```
+
+This override applies to all CVE IDs in that invocation, not to scheduled
+collection. The manual command already ignores date and keyword restrictions;
+it still rejects unpublished CVEs and Windows-only CPE records. Other errors
+or existing records can also prevent creation.
+
 ### check_sync
 
 Quickly check the status of the sync managers.
