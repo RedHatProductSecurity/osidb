@@ -394,10 +394,13 @@ class Affect(
         finally:
             self._defer_flaw_save = previous
 
-    def save(self, *args, **kwargs):
-        old_affect = None
-        if not self._state.adding:
-            old_affect = Affect.objects.get(uuid=self.uuid)
+    def prepare_save_fields(self, old_affect, *, streams=None):
+        """Apply Affect.save's field derivations, also usable before bulk writes.
+
+        Callers must supply the persisted old instance on updates. A supplied
+        stream map must be resolved under the caller's normal permissions.
+        This does not validate, set ACLs, write, or run Django signals.
+        """
         if self.purl and (
             not self.ps_component or (old_affect and old_affect.purl != self.purl)
         ):
@@ -413,15 +416,82 @@ class Affect(
         elif not self.is_resolved:
             self.resolved_dt = None
 
-        ps_update_stream = PsUpdateStream.objects.filter(
-            name=self.ps_update_stream
-        ).first()
+        if streams is None:
+            ps_update_stream = PsUpdateStream.objects.filter(
+                name=self.ps_update_stream
+            ).first()
+        else:
+            ps_update_stream = streams.get(self.ps_update_stream)
         if ps_update_stream and ps_update_stream.ps_module:
             self.ps_module = ps_update_stream.ps_module.name
             self.team = ps_update_stream.ps_module.ps_product.team
         else:
             self.ps_module = None
             self.team = ""
+
+    def clear_not_affected_justification(self):
+        if self.affectedness != self.AffectAffectedness.NOTAFFECTED:
+            self.not_affected_justification = ""
+
+    def clear_stale_affectedness_explanation(self, old_affect):
+        if getattr(self, "_auto_resolved", False):
+            return
+        if self._state.adding:
+            self.affectedness_explanation = ""
+        elif (
+            old_affect
+            and (
+                old_affect.affectedness != self.affectedness
+                or old_affect.resolution != self.resolution
+            )
+            and old_affect.affectedness_explanation == self.affectedness_explanation
+        ):
+            self.affectedness_explanation = ""
+
+    def mirror_parent_cve_id(self):
+        self.cve_id = self.flaw.cve_id
+
+    def refresh_denormalized_labels(self, old_affect, *, include_stream=False):
+        if self._state.adding or (
+            old_affect is not None
+            and (
+                (self.ps_module, self.ps_component)
+                != (old_affect.ps_module, old_affect.ps_component)
+                or (
+                    include_stream
+                    and self.ps_update_stream != old_affect.ps_update_stream
+                )
+            )
+        ):
+            self.update_denormalized_labels()
+
+    def prepare_bulk_signal_fields(self, old_affect):
+        """Apply the field-only Affect pre-save signals before a bulk write.
+
+        Tracker impact updates and validation are deliberately separate: they
+        must not write anything until the whole batch has passed validation.
+        """
+        self.mirror_parent_cve_id()
+        self.clear_not_affected_justification()
+        self.clear_stale_affectedness_explanation(old_affect)
+        self.refresh_denormalized_labels(old_affect, include_stream=True)
+
+    def update_flaw_labels(self, *, created, sync_bu=True):
+        """Run label effects; batches may defer the BU sync to once per flaw."""
+        from osidb.models.flaw.label import BULabel, ProductFamilyLabel
+
+        if created:
+            ProductFamilyLabel.create_from_affect(self)
+        else:
+            ProductFamilyLabel.update_relevance(self.flaw)
+        if sync_bu:
+            BULabel.sync_for_flaw(self.flaw)
+
+    def save(self, *args, **kwargs):
+        old_affect = None
+        if not self._state.adding:
+            old_affect = Affect.objects.get(uuid=self.uuid)
+        self.prepare_save_fields(old_affect)
 
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
