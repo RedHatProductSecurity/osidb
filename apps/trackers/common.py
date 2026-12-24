@@ -15,6 +15,92 @@ from apps.trackers.jira.constants import TRACKER_FEEDBACK_FORM_URL
 from osidb.helpers import cve_id_comparator
 from osidb.models import Flaw, PsModule, PsUpdateStream, Tracker
 
+JIRA_DESCRIPTION_LIMIT = 32767
+JIRA_TRUNCATION_NOTICE = (
+    "Description truncated; consult the original flaws for full details."
+)
+
+
+def _jira_length(text: str) -> int:
+    """Count UTF-16 units conservatively for Jira's Java-side character limit.
+
+    The v2 API accepts a string. JSON escapes are decoded before validation and
+    must not be counted as part of the value.
+    """
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _jira_prefix(text: str, limit: int) -> str:
+    """Truncate by UTF-16 units without cutting a supplementary character in half."""
+    return text.encode("utf-16-le")[: limit * 2].decode("utf-16-le", errors="ignore")
+
+
+def _limit_jira_description(parts: list[str], priorities: list[int]) -> str:
+    """Preserve safety text and useful context before allocating space to flaw text.
+
+    Priority 0 is structural/security text, 1 is flaw titles, 2 is ancillary
+    links, and 3 is flaw comment text. Comments share remaining space fairly;
+    no matter how many flaws or links there are, the final value fits.
+    """
+    description = "\n\n".join(parts)
+    if _jira_length(description) <= JIRA_DESCRIPTION_LIMIT:
+        return description
+
+    remaining = JIRA_DESCRIPTION_LIMIT - _jira_length(JIRA_TRUNCATION_NOTICE)
+    selected: dict[int, str] = {}
+
+    # Each selected part needs a separator before the final notice. Avoid
+    # emitting incomplete links when the non-comment sections alone are large.
+    for priority in (0, 1, 2):
+        for index, part in enumerate(parts):
+            if priorities[index] != priority or not part or remaining <= 2:
+                continue
+            size = _jira_length(part)
+            if priority == 2 and size > remaining - 2:
+                continue
+            value = _jira_prefix(part, remaining - 2)
+            if value:
+                selected[index] = value
+                remaining -= _jira_length(value) + 2
+
+    comments = []
+    minimum_budget = remaining
+    for index, part in enumerate(parts):
+        if priorities[index] != 3 or not part:
+            continue
+        # Reserve a separator and one complete character for every comment.
+        first_character_size = _jira_length(part[0])
+        minimum_cost = first_character_size + 2
+        if minimum_cost > minimum_budget:
+            break
+        comments.append((index, part, first_character_size))
+        minimum_budget -= minimum_cost
+
+    if comments:
+        budget = remaining - 2 * len(comments)
+        sizes = [_jira_length(part) for _, part, _ in comments]
+        low, high = 0, max(sizes)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if (
+                sum(
+                    max(minimum, min(size, middle))
+                    for (_, _, minimum), size in zip(comments, sizes, strict=True)
+                )
+                <= budget
+            ):
+                low = middle
+            else:
+                high = middle - 1
+        for index, part, minimum in comments:
+            value = _jira_prefix(part, max(minimum, low))
+            if value:
+                selected[index] = value
+
+    return "\n\n".join(
+        [*(selected[i] for i in sorted(selected)), JIRA_TRUNCATION_NOTICE]
+    )
+
 
 class TrackerQueryBuilder:
     """
@@ -149,6 +235,8 @@ class TrackerQueryBuilder:
         # adding more and more parts into an exising description base so we mimic
         # it by composing an array of parts to be joined together at the very end
         description_parts = []
+        comment_indexes = set()
+        title_indexes = set()
 
         # TODO
         # 1) use the template instead if any
@@ -157,6 +245,7 @@ class TrackerQueryBuilder:
         # 2) special community comment header
         if self.ps_module.ps_product.is_community:
             description_parts.extend(self._description_community())
+            comment_indexes.update(range(1, len(description_parts)))
 
         # 3) compose the regular tracker description
         #    considering all the relevant conditions
@@ -188,13 +277,18 @@ class TrackerQueryBuilder:
 
             # 3f) Jira footer
             if self.tracker.type == Tracker.TrackerType.JIRA:
+                footer_start = len(description_parts)
                 description_parts.extend(self._description_jira_footer())
+                for index in range(len(self.flaws)):
+                    title_indexes.add(footer_start + 1 + 2 * index)
+                    comment_indexes.add(footer_start + 2 + 2 * index)
 
             # 3g) Bugzilla footer
             if self.tracker.type == Tracker.TrackerType.BUGZILLA:
                 description_parts.extend(self._description_bugzilla_footer())
 
         # 4) Link to vulnerability management information (internal trackers only)
+        optional_start = len(description_parts)
         if not self.ps_module.ps_product.is_community:
             description_parts.extend(self._description_vuln_mgmt_info())
 
@@ -207,6 +301,18 @@ class TrackerQueryBuilder:
             description_parts.extend(self._description_feedback_form())
 
         # 6) join the parts by empty lines
+        if self.tracker.type == Tracker.TrackerType.JIRA:
+            priorities = [
+                3
+                if index in comment_indexes
+                else 1
+                if index in title_indexes
+                else 2
+                if index >= optional_start
+                else 0
+                for index in range(len(description_parts))
+            ]
+            return _limit_jira_description(description_parts, priorities)
         return "\n\n".join(description_parts)
 
     def _description_bugzilla_footer(self):
