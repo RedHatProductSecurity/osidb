@@ -1739,7 +1739,7 @@ class TrackerFilter(
     affects__visibility = ChoiceFilter(
         field_name="affects__visibility", choices=ACLMixinVisibility.choices
     )
-    affects__flaw__embargoed = BooleanFilter(field_name="flaw__embargoed")
+    affects__flaw__embargoed = BooleanFilter(field_name="affects__flaw__embargoed")
     affects__flaw__visibility = ChoiceFilter(
         field_name="affects__flaw__visibility", choices=ACLMixinVisibility.choices
     )
