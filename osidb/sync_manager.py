@@ -539,6 +539,11 @@ class SyncManager(models.Model):
 
         # Not running: use last_scheduled_dt, but only if it was set
         # after the most recent finish (or at all if never run).
+        # is_in_progress() re-reads the row, so a run may have finished
+        # between the read above and this point - decide from a fresh
+        # snapshot or a run that finished in between is wrongly seen as
+        # superseded and the follow-up transition is skipped
+        manager = SyncManager.objects.get(name=cls.__name__, sync_id=sync_id)
         return (
             manager.last_scheduled_dt is not None
             and (
@@ -555,6 +560,101 @@ class SyncManager(models.Model):
                 and manager.permanently_failed is False
             )
         )
+
+
+def reclassify_relinked_flaws(flaw_ids):
+    """
+    re-run workflow classification for the given flaws
+
+    relink_affects changes affect-tracker links by plain bulk updates which
+    fire no save signals, so without an explicit reclassification the flaw
+    workflow would never see the final link state and flaws could stall e.g.
+    in PRE_SECONDARY_ASSESSMENT until some unrelated change re-saves them
+
+    must be called inside the same transaction as the relink: the flaw row
+    locks taken by relink_affects are still held, so the classification is
+    computed from the final link state without any additional locking
+
+    the classification is persisted by a narrow update to avoid a full flaw
+    save (see OSIDB-5817) and the Jira task transition is handed to the
+    JiraTaskTransitionManager after the transaction commits - its task
+    re-reads the flaw at run time, so the tracker sync itself performs no
+    Jira I/O and a Jira outage or broker hiccup cannot fail or lose the
+    committed link and classification changes (lost enqueues are recovered
+    by the periodic check_for_non_periodic_reschedules task like for any
+    other transition)
+    """
+    from apps.taskman.constants import JIRA_TASKMAN_AUTO_SYNC_FLAW
+    from osidb.models import Flaw
+
+    for flaw in Flaw.objects.filter(uuid__in=flaw_ids):
+        old_classification = flaw.classification
+        flaw.adjust_classification()
+        if flaw.classification == old_classification:
+            # no classification change - do not touch the flaw at all
+            continue
+
+        # auto_timestamps=False keeps updated_dt untouched so concurrent
+        # flaw editors do not trip over the mid-air collision check;
+        # local_updated_dt is still bumped so changed_after consumers
+        # notice the workflow change, as the pre_save receiver would on
+        # a full save
+        Flaw.objects.filter(uuid=flaw.uuid).update(
+            auto_timestamps=False,
+            local_updated_dt=timezone.now(),
+            workflow_name=flaw.workflow_name,
+            workflow_state=flaw.workflow_state,
+            classification_meta=flaw.classification_meta,
+            resolved_dt=flaw.resolved_dt,
+        )
+        if JIRA_TASKMAN_AUTO_SYNC_FLAW:
+            # schedule after the transaction commits: a pending transition
+            # task may start and read the old workflow state before our
+            # change is committed, and the schedule-or-skip decision must
+            # be made against the committed state so such a task is seen
+            # as started and superseded by a follow-up run instead of
+            # being skipped
+            def schedule_transition(flaw=flaw):
+                try:
+                    JiraTaskTransitionManager.schedule(str(flaw.uuid))
+                except Exception:
+                    # the flaw change is already committed, so the failure
+                    # cannot fail the tracker sync - but leave the manager
+                    # row marked as scheduled so the periodic
+                    # check_for_reschedules sweep re-enqueues the transition
+                    # instead of losing it
+                    logger.exception(
+                        f"scheduling the Jira task transition of flaw {flaw.uuid}"
+                        " failed, leaving it to the periodic reschedule sweep"
+                    )
+                    SyncManager.objects.update_or_create(
+                        name=JiraTaskTransitionManager.__name__,
+                        sync_id=str(flaw.uuid),
+                        defaults={"last_scheduled_dt": timezone.now()},
+                    )
+
+            # robust keeps an unexpected failure of the callback itself
+            # (e.g. the trace above hitting a down database) from failing
+            # the already committed tracker sync - the transition is then
+            # only delivered when the flaw is changed next
+            transaction.on_commit(schedule_transition, robust=True)
+
+
+def reconcile_tracker_affects(tracker, affects, task):
+    """
+    reconcile the links of the given tracker in one transaction and
+    reclassify the flaws of the affects whose link changed
+    """
+    with (
+        transaction.atomic(),
+        pghistory_context(
+            action="link_tracker_with_affects",
+            celery_task_id=getattr(getattr(task, "request", None), "id", None),
+        ),
+    ):
+        changed_flaw_ids = tracker.relink_affects(affects)
+        tracker.save(raise_validation_error=False, auto_timestamps=False)
+        reclassify_relinked_flaws(changed_flaw_ids)
 
 
 class BZTrackerDownloadManager(SyncManager):
@@ -651,15 +751,7 @@ class BZTrackerDownloadManager(SyncManager):
         # Prevent eventual duplicates
         affects = list(set(affects))
 
-        with (
-            transaction.atomic(),
-            pghistory_context(
-                action="link_tracker_with_affects",
-                celery_task_id=getattr(getattr(task, "request", None), "id", None),
-            ),
-        ):
-            tracker.relink_affects(affects)
-            tracker.save(raise_validation_error=False, auto_timestamps=False)
+        reconcile_tracker_affects(tracker, affects, task)
 
         return affects, failed_flaws, failed_affects
 
@@ -956,7 +1048,7 @@ class JiraTrackerDownloadManager(SyncManager):
         return result
 
     @staticmethod
-    def link_tracker_with_affects(tracker_id):
+    def link_tracker_with_affects(tracker_id, task="UNKNOWN"):
         # Code adapted from collectors.jiraffe.convertors.JiraTrackerConvertor.affects
 
         from collectors.jiraffe.constants import JIRA_BZ_ID_LABEL_RE
@@ -1017,9 +1109,7 @@ class JiraTrackerDownloadManager(SyncManager):
 
             affects.append(affect)
 
-        with transaction.atomic():
-            tracker.relink_affects(affects)
-            tracker.save(raise_validation_error=False, auto_timestamps=False)
+        reconcile_tracker_affects(tracker, affects, task)
 
         return affects, failed_flaws, failed_affects
 
@@ -1045,7 +1135,9 @@ class JiraTrackerDownloadManager(SyncManager):
                     tracker.save()
 
             # Link this Jira tracker to OSIDB Affects as part of the sync process.
-            result = JiraTrackerDownloadManager.link_tracker_with_affects(tracker_id)
+            result = JiraTrackerDownloadManager.link_tracker_with_affects(
+                tracker_id, task
+            )
 
             # Handle link failures
             affects, failed_flaws, failed_affects = result

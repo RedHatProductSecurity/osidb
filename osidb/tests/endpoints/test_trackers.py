@@ -5,6 +5,7 @@ import pghistory
 import pytest
 from django.conf import settings
 from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from osidb.core import set_user_acls
@@ -240,6 +241,85 @@ class TestEndpointsTrackers:
         assert affect.tracker_id == existing.uuid
         assert Tracker.objects.count() == 1
 
+    def test_update_locks_flaws_before_writing_affect_rows(
+        self, auth_client, test_api_v2_uri
+    ):
+        """
+        updating a tracker's affects through the API locks the flaws of
+        the old and new affects - removed, added and retained alike, as
+        the tracker save receiver updates the flaws of retained affects
+        too - with FOR NO KEY UPDATE before the affect rows are written:
+        the same flaw-first lock order as Tracker.relink_affects() and
+        unembargo(), so the concurrent paths cannot deadlock (OSIDB-5840)
+        """
+        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        retained = AffectFactory(
+            flaw__embargoed=False,
+            ps_update_stream=stream.name,
+            ps_component="component",
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+        dropped = AffectFactory(
+            flaw__embargoed=False,
+            ps_update_stream=stream.name,
+            ps_component="component",
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+        tracker = TrackerFactory(
+            affects=[retained, dropped],
+            status="NEW",
+            resolution="",
+            ps_update_stream=stream.name,
+            type=Tracker.TrackerType.BUGZILLA,
+            embargoed=retained.flaw.embargoed,
+        )
+        added = AffectFactory(
+            flaw__embargoed=False,
+            ps_update_stream=stream.name,
+            ps_component="component",
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+        )
+
+        body = auth_client().get(f"{test_api_v2_uri}/trackers/{tracker.uuid}").json()
+        with CaptureQueriesContext(connection) as context:
+            response = auth_client().put(
+                f"{test_api_v2_uri}/trackers/{tracker.uuid}",
+                {**body, "affects": [str(retained.uuid), str(added.uuid)]},
+                format="json",
+                HTTP_BUGZILLA_API_KEY="SECRET",
+                HTTP_JIRA_API_KEY="SECRET",
+            )
+        assert response.status_code == 200, response.json()
+
+        # inside a request pghistory prefixes every statement with a
+        # set_config select, so match the affect writes anywhere in sql
+        affect_write_indexes = [
+            index
+            for index, query in enumerate(context.captured_queries)
+            if 'UPDATE "osidb_affect"' in query["sql"]
+        ]
+        assert affect_write_indexes
+        first_affect_write = min(affect_write_indexes)
+        flaw_lock_indexes = [
+            index
+            for index, query in enumerate(context.captured_queries)
+            if "FOR NO KEY UPDATE" in query["sql"]
+            and 'FROM "osidb_flaw"' in query["sql"]
+            and index < first_affect_write
+        ]
+        # the flaws of the retained, removed and added affects are all
+        # locked before the first affect row is written
+        assert flaw_lock_indexes
+        pre_write_lock_sql = "".join(
+            context.captured_queries[index]["sql"] for index in flaw_lock_indexes
+        )
+        for flaw_id in (retained.flaw_id, dropped.flaw_id, added.flaw_id):
+            # the uuid may be spelled with or without hyphens in the sql
+            assert str(flaw_id).replace("-", "") in pre_write_lock_sql.replace("-", "")
+
     @pytest.mark.django_db(transaction=True)
     def test_concurrent_tracker_create_rejects_second_request(
         self, auth_client, test_api_v2_uri, monkeypatch
@@ -293,7 +373,10 @@ class TestEndpointsTrackers:
             assert first_locked.wait(timeout=10)
             second.start()
             # Do not release the first transaction until PostgreSQL confirms
-            # that the second is blocked on the affect row lock.
+            # that the second is blocked behind the first one's row locks.
+            # The create path locks the flaws before the affect rows, so the
+            # second request queues on the flaw lock (unless it is already
+            # past it and waiting on the affect row lock instead).
             deadline = time.monotonic() + 10
             blocked = False
             while time.monotonic() < deadline:
@@ -301,13 +384,14 @@ class TestEndpointsTrackers:
                     cursor.execute(
                         "SELECT count(*) FROM pg_stat_activity "
                         "WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid() "
-                        "AND query ILIKE '%osidb_affect%'"
+                        "AND (query ILIKE '%osidb_flaw%' "
+                        "OR query ILIKE '%osidb_affect%')"
                     )
                     blocked = cursor.fetchone()[0] > 0
                 if blocked:
                     break
                 time.sleep(0.05)
-            assert blocked, "second request never blocked on the affect row lock"
+            assert blocked, "second request never blocked behind the first one"
         finally:
             release_first.set()
             first.join(timeout=15)
