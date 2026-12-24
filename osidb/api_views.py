@@ -84,7 +84,6 @@ from osidb.models import (
     Flaw,
     FlawChangeEvent,
     FlawLabel,
-    ProductFamilyLabel,
     ProductFamilyLabelDefinition,
     PsModule,
     PsUpdateStream,
@@ -1566,41 +1565,8 @@ def _prepare_affect_for_bulk(instance, flaw, ps_update_stream_map):
     # Pin the cached FK so Django never lazy-loads it again.
     instance.flaw = flaw
 
-    # --- Affect.save() pre-processing ---
-    if instance.purl and not instance.ps_component:
-        try:
-            maybe_ps_component = instance.ps_component_from_purl()
-            if maybe_ps_component:
-                instance.ps_component = maybe_ps_component
-        except ValueError:
-            pass
-
-    if instance.is_resolved:
-        instance.resolved_dt = timezone.now().replace(microsecond=0)
-    else:
-        instance.resolved_dt = None
-
-    ps_update_stream_obj = ps_update_stream_map.get(instance.ps_update_stream)
-    if ps_update_stream_obj and ps_update_stream_obj.ps_module:
-        instance.ps_module = ps_update_stream_obj.ps_module.name
-        instance.team = ps_update_stream_obj.ps_module.ps_product.team
-    else:
-        instance.ps_module = None
-        instance.team = ""
-
-    # --- pre_save signal: mirror_parent_cve_id ---
-    instance.cve_id = flaw.cve_id
-
-    # --- pre_save signal: remove_not_affected_justification ---
-    if instance.affectedness != Affect.AffectAffectedness.NOTAFFECTED:
-        instance.not_affected_justification = ""
-
-    # --- pre_save signal: clear_stale_affectedness_explanation ---
-    if not getattr(instance, "_auto_resolved", False):
-        instance.affectedness_explanation = ""
-
-    # --- pre_save signal: update_denormalized_labels_on_affect_change ---
-    instance.update_denormalized_labels()
+    instance.prepare_save_fields(None, streams=ps_update_stream_map)
+    instance.prepare_bulk_signal_fields(None)
 
     # --- TrackingMixin: set timestamps for a new instance ---
     now = timezone.now().replace(microsecond=0)
@@ -1619,38 +1585,8 @@ def _prepare_affect_update_for_bulk(instance, old, serializer, streams):
     for field, value in data.items():
         setattr(instance, field, value)
 
-    if instance.purl and (old.purl != instance.purl or not instance.ps_component):
-        try:
-            instance.ps_component = (
-                instance.ps_component_from_purl() or instance.ps_component
-            )
-        except ValueError:
-            pass
-    if instance.is_resolved:
-        if not old.is_resolved:
-            instance.resolved_dt = timezone.now().replace(microsecond=0)
-    else:
-        instance.resolved_dt = None
-    stream = streams.get(instance.ps_update_stream)
-    instance.ps_module = stream.ps_module.name if stream and stream.ps_module else None
-    instance.team = (
-        stream.ps_module.ps_product.team if stream and stream.ps_module else ""
-    )
-    instance.cve_id = instance.flaw.cve_id
-    if instance.affectedness != Affect.AffectAffectedness.NOTAFFECTED:
-        instance.not_affected_justification = ""
-    if (old.affectedness, old.resolution) != (
-        instance.affectedness,
-        instance.resolution,
-    ):
-        if old.affectedness_explanation == instance.affectedness_explanation:
-            instance.affectedness_explanation = ""
-    if (instance.ps_update_stream, instance.ps_module, instance.ps_component) != (
-        old.ps_update_stream,
-        old.ps_module,
-        old.ps_component,
-    ):
-        instance.update_denormalized_labels()
+    instance.prepare_save_fields(old, streams=streams)
+    instance.prepare_bulk_signal_fields(old)
     instance.updated_dt = max(
         timezone.now().replace(microsecond=0),
         old.updated_dt.replace(microsecond=0) + timedelta(seconds=1),
@@ -1664,7 +1600,7 @@ def _run_post_save_effects_for_bulk(created_affects, flaw):
     after each individual Affect.save().  Called once after bulk_create.
     """
     for affect in created_affects:
-        ProductFamilyLabel.create_from_affect(affect)
+        affect.update_flaw_labels(created=True, sync_bu=False)
     if created_affects:
         BULabel.sync_for_flaw(flaw)
 
@@ -1881,8 +1817,7 @@ class AffectView(
                         Affect.objects.bulk_update(
                             acl_updates, ["acl_read", "acl_write", "updated_dt"]
                         )
-                    ProductFamilyLabel.update_relevance(flaw)
-                    BULabel.sync_for_flaw(flaw)
+                    prepared[0][2].update_flaw_labels(created=False)
                     if increasing_trackers:
                         Tracker.objects.filter(uuid__in=increasing_trackers).update(
                             last_impact_increase_dt=timezone.now()

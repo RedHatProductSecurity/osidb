@@ -592,6 +592,99 @@ class TestEndpointsAffectsBulk:
     """
 
     @pytest.mark.enable_signals
+    @pytest.mark.parametrize("bulk", [False, True])
+    @pytest.mark.parametrize("embargoed", [False, True])
+    def test_create_save_effects_and_acls_match(
+        self, auth_client, test_api_v2_uri, bulk, embargoed
+    ):
+        """The ordinary and bypass paths derive the same fields and respect ACLs."""
+        flaw = FlawFactory(cve_id="CVE-2345-6789", embargoed=embargoed)
+        stream = PsUpdateStreamFactory()
+        data = {
+            "flaw": str(flaw.uuid),
+            "affectedness": "NEW",
+            "resolution": "",
+            "ps_update_stream": stream.name,
+            "purl": default_rpm_purl_for_ps_component("curl"),
+            "embargoed": embargoed,
+        }
+        response = auth_client().post(
+            f"{test_api_v2_uri}/affects{'/bulk' if bulk else ''}",
+            [data] if bulk else data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+        )
+        assert response.status_code == (200 if bulk else 201), response.content
+        affect = Affect.objects.get(flaw=flaw)
+        assert affect.ps_component == "curl"
+        assert affect.ps_module == stream.ps_module.name
+        assert affect.team == stream.ps_module.ps_product.team
+        assert affect.cve_id == flaw.cve_id
+        assert affect.resolved_dt is None
+        assert (affect.acl_read, affect.acl_write) == (flaw.acl_read, flaw.acl_write)
+
+    @pytest.mark.enable_signals
+    @pytest.mark.parametrize("bulk", [False, True])
+    @pytest.mark.parametrize("embargoed", [False, True])
+    def test_create_rejects_parent_acl_mismatch(
+        self, auth_client, test_api_v2_uri, bulk, embargoed
+    ):
+        flaw = FlawFactory(embargoed=embargoed)
+        stream = PsUpdateStreamFactory()
+        data = {
+            "flaw": str(flaw.uuid),
+            "affectedness": "NEW",
+            "resolution": "",
+            "ps_update_stream": stream.name,
+            "purl": default_rpm_purl_for_ps_component("curl"),
+            "embargoed": not embargoed,
+        }
+        response = auth_client().post(
+            f"{test_api_v2_uri}/affects{'/bulk' if bulk else ''}",
+            [data] if bulk else data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+        )
+        assert response.status_code == 400
+        assert not Affect.objects.filter(flaw=flaw).exists()
+
+    @pytest.mark.enable_signals
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_update_save_effects_match(self, auth_client, test_api_v2_uri, bulk):
+        """Changing status and PURL runs the same field effects on either path."""
+        flaw = FlawFactory(cve_id="CVE-2345-6789", embargoed=False)
+        stream = PsUpdateStreamFactory()
+        affect = AffectFactory(
+            flaw=flaw, ps_update_stream=stream.name, affectedness="NEW", resolution=""
+        )
+        Affect.objects.filter(pk=affect.pk).update(
+            affectedness_explanation="stale explanation"
+        )
+        client = auth_client()
+        data = client.get(f"{test_api_v2_uri}/affects/{affect.uuid}").json()
+        data.update(
+            affectedness="AFFECTED",
+            resolution="DELEGATED",
+            purl=default_rpm_purl_for_ps_component("new-component"),
+        )
+        response = client.put(
+            f"{test_api_v2_uri}/affects/{'bulk' if bulk else affect.uuid}",
+            [data] if bulk else data,
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+            HTTP_JIRA_API_KEY="SECRET",
+        )
+        assert response.status_code == 200, response.content
+        affect.refresh_from_db()
+        assert affect.ps_component == "new-component"
+        assert affect.ps_module == stream.ps_module.name
+        assert affect.team == stream.ps_module.ps_product.team
+        assert affect.cve_id == flaw.cve_id
+        assert affect.affectedness_explanation == ""
+        assert affect.resolved_dt is not None
+        assert (affect.acl_read, affect.acl_write) == (flaw.acl_read, flaw.acl_write)
+
+    @pytest.mark.enable_signals
     def test_bulk_put_classifies_once(self, auth_client, test_api_v2_uri, monkeypatch):
         """Classify a flaw once when several of its affects are updated."""
         flaw = FlawFactory(
@@ -1290,7 +1383,7 @@ class TestEndpointsAffectsBulk:
         data["flaw"] = str(target.uuid)
 
         with patch(
-            "osidb.api_views.ProductFamilyLabel.update_relevance"
+            "osidb.models.flaw.label.ProductFamilyLabel.update_relevance"
         ) as update_relevance:
             response = client.put(
                 f"{test_api_v2_uri}/affects/bulk",
