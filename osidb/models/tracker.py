@@ -31,6 +31,7 @@ from .ps_update_stream import PsUpdateStream
 
 logger = logging.getLogger(__name__)
 
+
 # resolutions marking a tracker as a duplicate - besides the plain duplicate also
 # the historical migrated resolution which flagged a Bugzilla tracker superseded
 # by its Jira counterpart during the one-time Bugzilla-to-Jira migration
@@ -122,7 +123,8 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
     # internal primary key
     uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # CVE id denormalized from parent flaw, should not be manually set
+    # Legacy denormalized scalar; retained for database and ORM compatibility.
+    # API readers must use the RLS-aware cve_ids projection instead.
     cve_id = CVEIDField(unique=False)
 
     # type
@@ -466,6 +468,26 @@ class Tracker(AlertMixin, TrackingMixin, NullStrFieldsMixin, ACLMixin):
         # enforce the reload from DB or
         # we can see an outdated state
         return not self.affects.filter(embargoed=True).exists()
+
+    @property
+    def cve_ids(self):
+        """Sorted distinct CVEs visible through tracker, affect, and flaw RLS."""
+        from osidb.models.flaw.flaw import Flaw
+
+        if self._state.adding:
+            return []
+        # Force a Tracker join as well, so a constructed instance with a
+        # guessed UUID cannot reveal links to a tracker hidden by RLS.
+        return list(
+            Flaw.objects.filter(
+                affects__tracker_id=self.pk, affects__tracker__acl_read__isnull=False
+            )
+            .exclude(cve_id__isnull=True)
+            .exclude(cve_id="")
+            .order_by("cve_id")
+            .values_list("cve_id", flat=True)
+            .distinct()
+        )
 
     @property
     def aggregated_impact(self):

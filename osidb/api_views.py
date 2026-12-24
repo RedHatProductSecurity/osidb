@@ -2836,6 +2836,13 @@ class AuditView(RudimentaryUserPathLoggingMixin, ReadOnlyModelViewSet):
             previous = self._previous_row(audit_table, row)
         previous_data = pgh_data_from_row(audit_table, previous) if previous else {}
 
+        # Tracker audit rows have the tracker's ACL, which may be broader
+        # than the ACL of a flaw contributing a denormalized CVE ID.
+        if audit_table["object_label"] == "osidb.Tracker":
+            for snapshot in (pgh_data, previous_data):
+                snapshot.pop("cve_id", None)
+                snapshot.pop("cve_ids", None)
+
         return {
             "pgh_created_at": row["pgh_created_at"],
             "pgh_slug": f"{audit_table['audit_label']}:{row['pgh_id']}",

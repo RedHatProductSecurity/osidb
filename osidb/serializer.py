@@ -13,6 +13,7 @@ from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import BadRequest, ValidationError
 from django.db import transaction
+from django.db.models.manager import BaseManager
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
@@ -499,6 +500,18 @@ class AuditSerializer(serializers.ModelSerializer):
         data.pop("acl_write")
         return obj.pgh_data
 
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        # A tracker audit row has the tracker's ACL, not the ACL of each flaw
+        # contributing to these historical denormalized values.
+        if str(instance.pgh_obj_model).lower() == "osidb.tracker":
+            for key in ("pgh_data", "pgh_diff"):
+                if not isinstance(representation[key], dict):
+                    continue
+                for field in ("cve_id", "cve_ids"):
+                    representation[key].pop(field, None)
+        return representation
+
     class Meta:
         model = Events
         fields = [
@@ -526,6 +539,12 @@ class HistoricalEventSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)
+        is_tracker = str(getattr(instance, "pgh_obj_model", "")).lower() == (
+            "osidb.tracker"
+        ) or str(instance.pgh_slug).lower().startswith("osidb.trackeraudit:")
+        if is_tracker and isinstance(representation["pgh_diff"], dict):
+            for field in ("cve_id", "cve_ids"):
+                representation["pgh_diff"].pop(field, None)
         if (
             isinstance(representation["pgh_diff"], dict)
             and "last_validated_dt" in representation["pgh_diff"]
@@ -606,7 +625,39 @@ class HistoryMixinSerializer(serializers.ModelSerializer):
         fields = ["history"]
 
 
-@extend_schema_serializer(deprecate_fields=["sync_to_bz"])
+def populate_visible_tracker_cve_ids(context, tracker_ids):
+    """Cache a caller-visible projection, with RLS on all three tables."""
+    cache = context.setdefault("visible_tracker_cve_ids", {})
+    missing = set(tracker_ids) - cache.keys() - {None}
+    if not missing:
+        return
+    cache.update({pk: [] for pk in missing})
+    rows = (
+        Flaw.objects.filter(
+            affects__tracker_id__in=missing,
+            affects__tracker__acl_read__isnull=False,
+        )
+        .exclude(cve_id__isnull=True)
+        .exclude(cve_id="")
+        .order_by("affects__tracker_id", "cve_id")
+        .values_list("affects__tracker_id", "cve_id")
+        .distinct()
+    )
+    for tracker_id, cve_id in rows:
+        cache[tracker_id].append(cve_id)
+
+
+class TrackerListSerializer(serializers.ListSerializer):
+    """Batch linked CVEs while retaining RLS on all joined tables."""
+
+    def to_representation(self, data):
+        trackers = list(data.all() if isinstance(data, BaseManager) else data)
+        if "cve_id" in self.child.fields or "cve_ids" in self.child.fields:
+            populate_visible_tracker_cve_ids(self.context, (t.pk for t in trackers))
+        return super().to_representation(trackers)
+
+
+@extend_schema_serializer(deprecate_fields=["sync_to_bz", "cve_id"])
 class TrackerSerializer(
     ACLMixinSerializer,
     AlertMixinSerializer,
@@ -639,7 +690,35 @@ class TrackerSerializer(
     )
     errata = serializers.SerializerMethodField()
     meta_attr = serializers.SerializerMethodField()
-    cve_id = serializers.CharField(allow_blank=True, read_only=True)
+    cve_id = serializers.SerializerMethodField(
+        allow_null=True, help_text="Deprecated; the first visible CVE ID, or null."
+    )
+    cve_ids = serializers.SerializerMethodField(
+        help_text="Sorted, distinct CVE IDs of linked flaws visible to the caller."
+    )
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_cve_ids(self, obj):
+        # Do not use the legacy stored scalar, which is not caller-specific.
+        cache = self.context.setdefault("visible_tracker_cve_ids", {})
+        if obj.pk not in cache:
+            cache[obj.pk] = list(
+                Flaw.objects.filter(
+                    affects__tracker_id=obj.pk,
+                    affects__tracker__acl_read__isnull=False,
+                )
+                .exclude(cve_id__isnull=True)
+                .exclude(cve_id="")
+                .order_by("cve_id")
+                .values_list("cve_id", flat=True)
+                .distinct()
+            )
+        return cache[obj.pk]
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_cve_id(self, obj):
+        cve_ids = self.get_cve_ids(obj)
+        return cve_ids[0] if cve_ids else None
 
     @extend_schema_field(
         {
@@ -676,10 +755,12 @@ class TrackerSerializer(
         """filter fields"""
 
         model = Tracker
+        list_serializer_class = TrackerListSerializer
         fields = (
             [
                 "affects",
                 "cve_id",
+                "cve_ids",
                 "errata",
                 "external_system_id",
                 "meta_attr",
@@ -1139,6 +1220,24 @@ class AffectCVSSV2PostSerializer(AffectCVSSV2Serializer): ...
 class AffectCVSSV2PutSerializer(AffectCVSSV2Serializer): ...
 
 
+class AffectListSerializer(serializers.ListSerializer):
+    """Batch tracker CVEs for an affect page or a flaw's nested affects."""
+
+    def to_representation(self, data):
+        affects = list(data.all() if isinstance(data, BaseManager) else data)
+        included = set(self.child._next_level_include_fields.get("tracker", []))
+        excluded = set(self.child._next_level_exclude_fields.get("tracker", []))
+        cve_fields = {"cve_id", "cve_ids"}
+        needs_cves = (
+            bool(included & cve_fields) if included else not cve_fields <= excluded
+        )
+        if "tracker" in self.child.fields and needs_cves:
+            populate_visible_tracker_cve_ids(
+                self.context, (affect.tracker_id for affect in affects)
+            )
+        return super().to_representation(affects)
+
+
 class AffectSerializer(
     ACLMixinSerializer,
     AlertMixinSerializer,
@@ -1205,7 +1304,12 @@ class AffectSerializer(
     @extend_schema_field(TrackerSerializer())
     def get_tracker(self, obj):
         """tracker serializer getter"""
-        if obj.tracker is None:
+        try:
+            tracker = obj.tracker
+        except Tracker.DoesNotExist:
+            # The affect can be visible while its tracker is hidden by RLS.
+            return None
+        if tracker is None:
             return None
 
         context = {
@@ -1213,11 +1317,14 @@ class AffectSerializer(
             "exclude_fields": self._next_level_exclude_fields.get("tracker", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("tracker", []),
         }
+        context["visible_tracker_cve_ids"] = self.context.setdefault(
+            "visible_tracker_cve_ids", {}
+        )
         if "history_cache" in self.context:
             context["history_cache"] = self.context["history_cache"]
 
         serializer = TrackerSerializer(
-            instance=obj.tracker, read_only=True, context=context
+            instance=tracker, read_only=True, context=context
         )
         return serializer.data
 
@@ -1225,6 +1332,7 @@ class AffectSerializer(
         """filter fields"""
 
         model = Affect
+        list_serializer_class = AffectListSerializer
         fields = (
             [
                 "uuid",
@@ -1452,6 +1560,9 @@ class AffectV1Serializer(
             "exclude_fields": self._next_level_exclude_fields.get("trackers", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("trackers", []),
         }
+        context["visible_tracker_cve_ids"] = self.context.setdefault(
+            "visible_tracker_cve_ids", {}
+        )
         if "history_cache" in self.context:
             context["history_cache"] = self.context["history_cache"]
 
@@ -1623,6 +1734,41 @@ class FlawListSerializer(serializers.ListSerializer):
 
     def to_representation(self, data):
         instances = list(data)
+
+        # The common flaw-list path has already prefetched its affects. Reuse
+        # those IDs to batch nested tracker CVEs across the entire page.
+        affect_includes = self.child._next_level_include_fields.get("affects", [])
+        affect_excludes = self.child._next_level_exclude_fields.get("affects", [])
+        cve_paths = {
+            "tracker",
+            "tracker.cve_id",
+            "tracker.cve_ids",
+            "trackers",
+            "trackers.cve_id",
+            "trackers.cve_ids",
+        }
+        trackers_requested = (
+            bool(set(affect_includes) & cve_paths)
+            if affect_includes
+            else "tracker" not in affect_excludes and "trackers" not in affect_excludes
+        )
+        if (
+            "affects" in self.child.fields
+            and trackers_requested
+            and instances
+            and all(
+                "affects" in getattr(flaw, "_prefetched_objects_cache", {})
+                for flaw in instances
+            )
+        ):
+            populate_visible_tracker_cve_ids(
+                self.context,
+                (
+                    affect.tracker_id
+                    for flaw in instances
+                    for affect in flaw._prefetched_objects_cache["affects"]
+                ),
+            )
 
         # the field is dropped by IncludeExcludeFieldsMixin when not requested,
         # in which case there is nothing to batch
@@ -2513,6 +2659,9 @@ class FlawSerializer(
             "exclude_fields": self._next_level_exclude_fields.get("affects", []),
             "include_meta_attr": self._next_level_include_meta_attr.get("affects", []),
         }
+        context["visible_tracker_cve_ids"] = self.context.setdefault(
+            "visible_tracker_cve_ids", {}
+        )
         if "history_cache" in self.context:
             context["history_cache"] = self.context["history_cache"]
 
@@ -2928,6 +3077,9 @@ class FlawV1Serializer(FlawSerializer):
                     "affects.trackers", []
                 ),
                 "affects_by_tracker": affects_by_tracker,
+                "visible_tracker_cve_ids": self.context.setdefault(
+                    "visible_tracker_cve_ids", {}
+                ),
             }
             serialized = TrackerV1Serializer(
                 tracker_qs, many=True, read_only=True, context=tracker_context

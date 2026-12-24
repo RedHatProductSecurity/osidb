@@ -1726,11 +1726,38 @@ class AffectFilter(
         return queryset.filter(q) if value else queryset.exclude(q)
 
 
+def visible_tracker_cve_id():
+    """First linked CVE visible through both Flaw and Affect RLS."""
+    return models.Subquery(
+        Flaw.objects.filter(affects__tracker_id=models.OuterRef("pk"))
+        .exclude(cve_id__isnull=True)
+        .exclude(cve_id="")
+        .order_by("cve_id")
+        .values("cve_id")[:1]
+    )
+
+
+class TrackerOrderingFilter(DistinctOrderingFilter):
+    def filter(self, queryset, value):
+        if value and any(item.lstrip("-") == "cve_id" for item in value):
+            queryset = queryset.alias(visible_tracker_cve=visible_tracker_cve_id())
+        return super().filter(queryset, value)
+
+    def get_ordering_value(self, param):
+        if param.lstrip("-") == "cve_id":
+            return ("-" if param.startswith("-") else "") + "visible_tracker_cve"
+        return super().get_ordering_value(param)
+
+
 class TrackerFilter(
     InFilterSet, DistinctFilterSet, IncludeFieldsFilterSet, ExcludeFieldsFilterSet
 ):
     DISTINCT_FIELDS_PREFIXES = ("affects__",)
 
+    cve_id = CharFilter(method="filter_visible_cve_id")
+    cve_id__in = CharInFilter(method="filter_visible_cve_id_in")
+    cve_ids = CharFilter(method="filter_visible_cve_ids")
+    cve_ids__in = CharInFilter(method="filter_visible_cve_ids_in")
     embargoed = BooleanFilter(field_name="embargoed")
     visibility = ChoiceFilter(
         field_name="visibility", choices=ACLMixinVisibility.choices
@@ -1761,7 +1788,6 @@ class TrackerFilter(
             + LT_GT_LOOKUP_EXPRS
             + LTE_GTE_LOOKUP_EXPRS
             + DATE_LOOKUP_EXPRS,
-            "cve_id": ["exact"],
             "updated_dt": ["exact"]
             + LT_GT_LOOKUP_EXPRS
             + LTE_GTE_LOOKUP_EXPRS
@@ -1805,11 +1831,36 @@ class TrackerFilter(
         }
 
     order_fields = [
+        "cve_id",
         "embargoed",
         "affects__embargoed",
         "affects__flaw__embargoed",
     ] + list(Meta.fields.keys())
-    order = DistinctOrderingFilter(fields=order_fields)
+    order = TrackerOrderingFilter(fields=order_fields)
+
+    def filter_visible_cve_id(self, queryset, name, value):
+        return queryset.alias(visible_tracker_cve=visible_tracker_cve_id()).filter(
+            visible_tracker_cve=value
+        )
+
+    def filter_visible_cve_id_in(self, queryset, name, value):
+        return queryset.alias(visible_tracker_cve=visible_tracker_cve_id()).filter(
+            visible_tracker_cve__in=value
+        )
+
+    def filter_visible_cve_ids(self, queryset, name, value):
+        return self.filter_visible_cve_ids_in(queryset, name, [value])
+
+    def filter_visible_cve_ids_in(self, queryset, name, value):
+        # CSV filters preserve empty elements (including trailing commas), but
+        # the projected cve_ids list never contains empty CVE IDs.
+        value = [cve_id for cve_id in value if cve_id]
+        if not value:
+            return queryset.none()
+        visible_flaws = Flaw.objects.filter(
+            affects__tracker_id=models.OuterRef("pk"), cve_id__in=value
+        )
+        return queryset.filter(models.Exists(visible_flaws))
 
 
 class TrackerV1Filter(TrackerFilter):
@@ -1978,7 +2029,6 @@ class TrackerV1Filter(TrackerFilter):
             + LT_GT_LOOKUP_EXPRS
             + LTE_GTE_LOOKUP_EXPRS
             + DATE_LOOKUP_EXPRS,
-            "cve_id": ["exact"],
             "updated_dt": ["exact"]
             + LT_GT_LOOKUP_EXPRS
             + LTE_GTE_LOOKUP_EXPRS
@@ -1986,11 +2036,12 @@ class TrackerV1Filter(TrackerFilter):
         }
 
     order_fields = [
+        "cve_id",
         "embargoed",
         "affects__embargoed",
         "affects__flaw__embargoed",
     ] + list(Meta.fields.keys())
-    order = DistinctOrderingFilter(fields=order_fields)
+    order = TrackerOrderingFilter(fields=order_fields)
 
 
 class FlawAcknowledgmentFilter(

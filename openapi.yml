@@ -7693,6 +7693,19 @@ paths:
         explode: false
         style: form
       - in: query
+        name: cve_ids
+        schema:
+          type: string
+      - in: query
+        name: cve_ids__in
+        schema:
+          type: array
+          items:
+            type: string
+        description: Multiple values may be separated by commas.
+        explode: false
+        style: form
+      - in: query
         name: embargoed
         schema:
           type: boolean
@@ -13411,6 +13424,19 @@ paths:
           type: string
       - in: query
         name: cve_id__in
+        schema:
+          type: array
+          items:
+            type: string
+        description: Multiple values may be separated by commas.
+        explode: false
+        style: form
+      - in: query
+        name: cve_ids
+        schema:
+          type: string
+      - in: query
+        name: cve_ids__in
         schema:
           type: array
           items:
@@ -21184,8 +21210,18 @@ components:
             type: string
             format: uuid
         cve_id:
-          type: string
+          type:
+          - string
+          - 'null'
           readOnly: true
+          description: Deprecated; the first visible CVE ID, or null.
+          deprecated: true
+        cve_ids:
+          type: array
+          items:
+            type: string
+          readOnly: true
+          description: Sorted, distinct CVE IDs of linked flaws visible to the caller.
         errata:
           type: array
           items:
@@ -21275,6 +21311,7 @@ components:
       - alerts
       - created_dt
       - cve_id
+      - cve_ids
       - embargoed
       - errata
       - external_system_id
@@ -21298,8 +21335,18 @@ components:
             type: string
             format: uuid
         cve_id:
-          type: string
+          type:
+          - string
+          - 'null'
           readOnly: true
+          description: Deprecated; the first visible CVE ID, or null.
+          deprecated: true
+        cve_ids:
+          type: array
+          items:
+            type: string
+          readOnly: true
+          description: Sorted, distinct CVE IDs of linked flaws visible to the caller.
         errata:
           type: array
           items:
@@ -21385,6 +21432,7 @@ components:
       - alerts
       - created_dt
       - cve_id
+      - cve_ids
       - embargoed
       - errata
       - not_affected_justification
@@ -21523,8 +21571,18 @@ components:
             format: uuid
           readOnly: true
         cve_id:
-          type: string
+          type:
+          - string
+          - 'null'
           readOnly: true
+          description: Deprecated; the first visible CVE ID, or null.
+          deprecated: true
+        cve_ids:
+          type: array
+          items:
+            type: string
+          readOnly: true
+          description: Sorted, distinct CVE IDs of linked flaws visible to the caller.
         errata:
           type: array
           items:
@@ -21614,6 +21672,7 @@ components:
       - alerts
       - created_dt
       - cve_id
+      - cve_ids
       - embargoed
       - errata
       - external_system_id

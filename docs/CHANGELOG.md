@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 ### Changed
+- Trackers expose all visible linked CVEs in `cve_ids`; the singular `cve_id` is deprecated and returns the first visible CVE.
 - The ps_component for Trackers is now a column, instead of a value in meta_attr (OSIDB-5960)
 - Drop vulnerability-draft Bugzilla component from flaw filing (OSIDB-5977)
 - Trackers reject linked Affects with components different from Tracker's (OSIDB-5907)

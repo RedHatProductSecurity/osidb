@@ -1214,3 +1214,24 @@ class MyModel(AlertMixin):
 > [!WARNING]
 > It is important that your validation method accepts **kwargs even if it does
 > not use it, as the mechanism that calls all validations _might_ use it.
+
+### Tracker CVE IDs and the legacy column
+
+The tracker API's `cve_ids` is a computed projection over the existing
+Tracker–Affect–Flaw relation, not a stored denormalized array. It returns the
+caller's RLS-visible, distinct, non-null, non-empty CVE IDs in ascending order;
+the deprecated API `cve_id` is the first of those IDs, or null. Relationship
+and CVE changes are reflected at read time, including bulk updates. List
+serializers batch the projection without changing ACLs or timestamps.
+
+The physical `Tracker.cve_id` column and its existing maintenance are retained
+for old database and ORM clients. Its value is not caller-specific and can
+differ from the API value, particularly for multi-flaw trackers. Existing
+`osidb_tracker.cve_id` and `osidb_trackeraudit.cve_id` values can disclose an
+embargoed CVE to a direct database reader when a tracker's ACL is already wider
+than a linked flaw's ACL. Row-level security does not mask individual columns.
+This pre-existing database-level exposure remains unresolved; the new API fields,
+filters, ordering, and tracker audit representations do not use that scalar.
+Resolving the legacy column requires a separate ACL/compatibility and historical
+data migration decision; this change neither widens ACLs nor scrubs old values.
+
