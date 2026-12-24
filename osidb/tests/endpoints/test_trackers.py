@@ -27,12 +27,18 @@ class TestEndpointsTrackers:
     """
 
     @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss", "JIRA"])
-    @pytest.mark.parametrize("embargoed", [False, True])
-    def test_tracker_create(self, auth_client, test_api_v2_uri, embargoed, bts_name):
+    @pytest.mark.parametrize(
+        "embargoed,private_allowed", [(False, False), (False, True), (True, True)]
+    )
+    def test_tracker_create(
+        self, auth_client, test_api_v2_uri, embargoed, private_allowed, bts_name
+    ):
         """
         Test the creation of Tracker records via a REST API POST request.
         """
-        ps_module = PsModuleFactory(bts_name=bts_name)
+        ps_module = PsModuleFactory(
+            bts_name=bts_name, private_trackers_allowed=private_allowed
+        )
         ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
         affect = AffectFactory(
             flaw__embargoed=embargoed,
@@ -61,6 +67,37 @@ class TestEndpointsTrackers:
         tracker = Tracker.objects.first()
         assert tracker.affects.count() == 1
         assert tracker.affects.first().uuid == affect.uuid
+
+    @pytest.mark.parametrize("bts_name", ["bugzilla", "jboss", "JIRA"])
+    def test_tracker_create_embargoed_public_only_product(
+        self, auth_client, test_api_v2_uri, bts_name
+    ):
+        module = PsModuleFactory(bts_name=bts_name, private_trackers_allowed=False)
+        stream = PsUpdateStreamFactory(ps_module=module)
+        affect = AffectFactory(
+            flaw__embargoed=True,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            ps_update_stream=stream.name,
+        )
+        response = auth_client().post(
+            f"{test_api_v2_uri}/trackers",
+            {
+                "affects": [str(affect.uuid)],
+                "embargoed": True,
+                "ps_update_stream": stream.name,
+            },
+            format="json",
+            HTTP_BUGZILLA_API_KEY="SECRET",
+            HTTP_JIRA_API_KEY="SECRET",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "does not allow embargoed trackers" in str(response.json()["embargoed"])
+        # The request changes session ACLs; inspect embargoed records with full access.
+        set_user_acls(settings.ALL_GROUPS)
+        assert not Tracker.objects.exists()
+        affect.refresh_from_db()
+        assert affect.tracker_id is None
 
     def test_tracker_create_inherits_ps_component(self, auth_client, test_api_v2_uri):
         """
@@ -138,7 +175,9 @@ class TestEndpointsTrackers:
     def test_existing_tracker_is_not_stolen(
         self, auth_client, test_api_v2_uri, bts_name, operation
     ):
-        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name=bts_name))
+        stream = PsUpdateStreamFactory(
+            ps_module=PsModuleFactory(bts_name=bts_name, private_trackers_allowed=True)
+        )
         affect = AffectFactory(
             ps_update_stream=stream.name,
             affectedness=Affect.AffectAffectedness.AFFECTED,
@@ -208,7 +247,11 @@ class TestEndpointsTrackers:
     def test_tracker_create_existing_tracker_state(
         self, auth_client, test_api_v2_uri, status_value, resolution
     ):
-        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        stream = PsUpdateStreamFactory(
+            ps_module=PsModuleFactory(
+                bts_name="bugzilla", private_trackers_allowed=True
+            )
+        )
         affect = AffectFactory(
             ps_update_stream=stream.name,
             affectedness=Affect.AffectAffectedness.AFFECTED,
@@ -245,7 +288,11 @@ class TestEndpointsTrackers:
         self, auth_client, test_api_v2_uri, monkeypatch
     ):
         """A second request waits for the first to finish, then gets a 400."""
-        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        stream = PsUpdateStreamFactory(
+            ps_module=PsModuleFactory(
+                bts_name="bugzilla", private_trackers_allowed=True
+            )
+        )
         affect = AffectFactory(
             ps_update_stream=stream.name,
             affectedness=Affect.AffectAffectedness.AFFECTED,
@@ -328,7 +375,11 @@ class TestEndpointsTrackers:
     ):
         """Classify the linked flaw once before syncing the tracker."""
         flaw = FlawFactory(task_key="OSIDB-5866")
-        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        stream = PsUpdateStreamFactory(
+            ps_module=PsModuleFactory(
+                bts_name="bugzilla", private_trackers_allowed=True
+            )
+        )
         affect = AffectFactory(
             flaw=flaw,
             ps_update_stream=stream.name,
@@ -374,7 +425,11 @@ class TestEndpointsTrackers:
     ):
         """Reject an inaccessible flaw without leaving a tracker or link."""
         flaw = FlawFactory()
-        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        stream = PsUpdateStreamFactory(
+            ps_module=PsModuleFactory(
+                bts_name="bugzilla", private_trackers_allowed=True
+            )
+        )
         affect = AffectFactory(
             flaw=flaw,
             ps_update_stream=stream.name,
@@ -672,7 +727,11 @@ class TestEndpointsTrackers:
     ):
         """Roll back the tracker and its link when backend sync fails."""
         flaw = FlawFactory()
-        stream = PsUpdateStreamFactory(ps_module=PsModuleFactory(bts_name="bugzilla"))
+        stream = PsUpdateStreamFactory(
+            ps_module=PsModuleFactory(
+                bts_name="bugzilla", private_trackers_allowed=True
+            )
+        )
         affect = AffectFactory(
             flaw=flaw,
             ps_update_stream=stream.name,
