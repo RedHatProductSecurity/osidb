@@ -1436,6 +1436,27 @@ class AffectV1Filter(DistinctFilterSet, IncludeFieldsFilterSet, ExcludeFieldsFil
     cvss_scores__vector = CharFilter(method="cvss_vector_filter")
     cvss_scores__cvss_version = CharFilter(method="cvss_version_filter")
 
+    def exclude_fields_filter(self, queryset, name, value):
+        queryset = super().exclude_fields_filter(queryset, name, value)
+        # CharFilter strips surrounding whitespace from value, but the
+        # serializer parses the raw parameter without stripping it.
+        excluded = (self.data.get(name) or "").split(",")
+        included = (self.data.get("include_fields") or "").split(",")
+        # The serializer gives explicit and nested includes precedence.
+        product_included = any(
+            field == "ps_product" or field.startswith("ps_product.")
+            for field in included
+        )
+        if (
+            "ps_product" in excluded
+            and not product_included
+            and "ps_product_name" in queryset.query.annotations
+        ):
+            # Keep the annotation available for further query expressions, but
+            # do not select its expensive correlated subquery for each affect.
+            queryset = queryset.alias(ps_product_name=F("ps_product_name"))
+        return queryset
+
     def _filter_fields(self, fields):
         # account for (foo__)trackers(__bar)
         return super()._filter_fields(
