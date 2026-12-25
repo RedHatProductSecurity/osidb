@@ -19,10 +19,6 @@ app.conf.task_queues = [
     # tasks (Jira task sync/transition, ACE affect creation) waiting on the "high"
     # queue behind long-running imports.
     Queue("low", routing_key="low"),
-    # Legacy queue names for safe migration (tasks route to new names, workers
-    # consume from both old and new to avoid task loss during cutover)
-    Queue("default", routing_key="default"),
-    Queue("collectors", routing_key="collectors"),
 ]
 app.conf.task_default_queue = "high"
 
