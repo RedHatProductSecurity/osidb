@@ -4,7 +4,12 @@ from celery import Celery, signals
 from django.conf import settings
 from kombu import Queue
 
-from osidb.telemetry import OtelSettings, configure_telemetry, safe_instrument
+from osidb.telemetry import (
+    OtelSettings,
+    configure_celery_metrics,
+    configure_telemetry,
+    safe_instrument,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +66,10 @@ def _configure_worker_telemetry():
         from opentelemetry.instrumentation.celery import CeleryInstrumentor
 
         safe_instrument(CeleryInstrumentor())
+        # Wire Celery-specific OTel metrics (task duration/count, queue depth,
+        # worker active tasks). Depends on configure_telemetry() having set up
+        # the MeterProvider first. The DLS size metric is owned by OSIDB-5518.
+        configure_celery_metrics()
     except Exception:
         logger.exception("Failed to configure telemetry")
 

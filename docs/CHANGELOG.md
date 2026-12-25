@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+### Added
+- Add OpenTelemetry metrics for Celery task execution and queue health, including
+  task duration and count, queue depth, and active task gauges (OSIDB-5519)
+
 ### Changed
 - The ps_component for Trackers is now a column, instead of a value in meta_attr (OSIDB-5960)
 - Drop vulnerability-draft Bugzilla component from flaw filing (OSIDB-5977)
