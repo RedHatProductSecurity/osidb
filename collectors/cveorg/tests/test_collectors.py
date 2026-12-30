@@ -1,5 +1,5 @@
-import logging
-from pathlib import Path
+import json
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -8,58 +8,12 @@ from django.utils.timezone import datetime, make_aware
 from jira.exceptions import JIRAError
 
 from apps.taskman.service import JiraTaskmanQuerier
+from collectors.cveorg.client import CVEorgAPIClient, CVEorgAPIError
 from collectors.cveorg.collectors import CVEorgCollector, CVEorgCollectorException
 from osidb.models import Flaw, Snippet, UpstreamData
 from osidb.tests.factories import FlawFactory
 
 pytestmark = pytest.mark.integration
-
-
-class TestCVEorgRepositoryRecovery:
-    @pytest.mark.parametrize("interrupted", [False, True])
-    def test_recovery_discards_changes_and_updates(
-        self, checkout, interrupted, update_repository, repo_git
-    ):
-        (checkout / "cve.json").write_text("local edit\n")
-        repo_git(checkout, "add", "cve.json")
-        (checkout / "new.json").write_text("local untracked\n")
-        leftovers = checkout / "interrupted-checkout"
-        leftovers.mkdir()
-        (leftovers / "partial.json").write_text("partial\n")
-        if interrupted:
-            (checkout / ".git/osidb-update-in-progress").touch()
-            (checkout / ".git/index.lock").touch()
-        update_repository(checkout, previous_error=not interrupted)
-        assert (checkout / "cve.json").read_text() == "updated\n"
-        assert (checkout / "new.json").read_text() == "upstream\n"
-        assert not leftovers.exists()
-        assert not repo_git(checkout, "stash", "list")
-        assert not repo_git(checkout, "status", "--porcelain")
-        assert not (checkout / ".git/index.lock").exists()
-        assert not (checkout / ".git/osidb-update-in-progress").exists()
-
-    def test_failed_update_keeps_marker_and_git_diagnostics(
-        self, checkout, update_repository, repo_git, caplog
-    ):
-        repo_git(
-            checkout, "remote", "set-url", "origin", str(checkout / "missing-remote")
-        )
-        with caplog.at_level(logging.DEBUG):
-            with pytest.raises(
-                CVEorgCollectorException, match=r"failed \(code 1\)"
-            ) as exc:
-                update_repository(checkout)
-        assert (checkout / ".git/osidb-update-in-progress").exists()
-        assert "missing-remote" not in str(exc.value)
-        assert any(
-            "does not appear" in record.getMessage() and record.levelno == logging.DEBUG
-            for record in caplog.records
-        )
-        assert all(
-            "missing-remote" not in record.getMessage()
-            for record in caplog.records
-            if record.levelno >= logging.INFO
-        )
 
 
 class TestCVEorgCollector:
@@ -170,18 +124,20 @@ class TestCVEorgCollector:
         "TestCVEorgCollector.test_collect_cveorg_records.yaml"
     )
     def test_ignored_cve_with_blocked_cna_assignerid_for_collect(
-        self, mock_keywords, mock_repo
+        self, mock_keywords, mock_repo, monkeypatch, repo_path
     ):
         """
         Test that snippets and flaws are not created when the assigning cna is blocked by ps_constants
         """
         cc = CVEorgCollector()
-        cc.get_repo_changes = Mock(
-            return_value=(
-                "CVE-2024-0181.json\nCVE-2018-9208.json\n",
-                timezone.datetime(2024, 7, 1, tzinfo=timezone.get_current_timezone()),
-            )
+        records = []
+        for cve in ("CVE-2024-0181", "CVE-2018-9208"):
+            with open(f"{repo_path}/{cve}.json") as f:
+                records.append(json.load(f))
+        monkeypatch.setattr(
+            CVEorgAPIClient, "search", lambda self, start, end: iter(records)
         )
+        cc = CVEorgCollector()
         cc.snippet_creation_enabled = True
         cc.snippet_creation_start_date = None
         cc.collect()
@@ -221,115 +177,68 @@ class TestCVEorgCollector:
             {"last_affected": "1.0"},
         ]
 
+    def test_collect_does_not_advance_on_api_failure(self, mock_keywords, monkeypatch):
+        def failing_search(self, start, end):
+            raise CVEorgAPIError("API down")
+            yield
+
+        monkeypatch.setattr(CVEorgAPIClient, "search", failing_search)
+        monkeypatch.setattr(CVEorgAPIClient, "is_ready", lambda self: True)
+        cc = CVEorgCollector()
+        cc.snippet_creation_enabled = True
+        cc.snippet_creation_start_date = None
+        store = Mock()
+        monkeypatch.setattr(cc, "store", store)
+        with pytest.raises(CVEorgCollectorException, match="API down"):
+            cc.collect()
+        store.assert_not_called()
+
+    def test_collect_skips_when_api_not_ready(self, mock_keywords, monkeypatch):
+        search = Mock()
+        monkeypatch.setattr(CVEorgAPIClient, "is_ready", lambda self: False)
+        monkeypatch.setattr(CVEorgAPIClient, "search", search)
+        cc = CVEorgCollector()
+        cc.snippet_creation_enabled = True
+        cc.snippet_creation_start_date = None
+        store = Mock()
+        monkeypatch.setattr(cc, "store", store)
+        with pytest.raises(CVEorgCollectorException, match="not ready"):
+            cc.collect()
+        search.assert_not_called()
+        store.assert_not_called()
+
+    def test_collect_catches_up_in_daily_slices(self, monkeypatch):
+        """
+        Test that a gap of several days is collected in 1-day slices and that
+        progress is stored after each slice.
+        """
+        calls = []
+
+        def search(self, start, end):
+            calls.append((start, end))
+            return iter([])
+
+        monkeypatch.setattr(CVEorgAPIClient, "is_ready", lambda self: True)
+        monkeypatch.setattr(CVEorgAPIClient, "search", search)
+        cc = CVEorgCollector()
+        cc.snippet_creation_enabled = True
+        cc.snippet_creation_start_date = None
+        cc.metadata.updated_until_dt = timezone.now() - timedelta(days=3)
+        store = Mock()
+        monkeypatch.setattr(cc, "store", store)
+        cc.collect()
+        assert len(calls) == 4
+        assert all(calls[i][1] == calls[i + 1][0] for i in range(len(calls) - 1))
+        stored = [c.kwargs["updated_until_dt"] for c in store.call_args_list]
+        assert stored == [end for _, end in calls]
+
+    def test_collect_cve_rejects_combined_ids(self, mock_keywords):
+        cc = CVEorgCollector()
+        with pytest.raises(CVEorgCollectorException):
+            cc.collect_cve("CVE-2024-0181,CVE-2024-4923")
+
 
 class TestCVEorgCollectorException:
-    repo_path = Path(__file__).resolve().parent
-
-    def test_fail_clone_repo(self, monkeypatch):
-        """
-        Test that flaw and snippet are not created if the cvelistV5 repository was not created.
-        """
-
-        def clone_repo(self):
-            raise CVEorgCollectorException
-
-        monkeypatch.setattr(CVEorgCollector, "REPO_PATH", self.repo_path)
-        monkeypatch.setattr(CVEorgCollector, "clone_repo", clone_repo)
-
-        cc = CVEorgCollector()
-        cc.snippet_creation_enabled = True
-        cc.snippet_creation_start_date = None
-
-        with pytest.raises(CVEorgCollectorException):
-            cc.collect()
-
-        assert Snippet.objects.all().count() == 0
-        assert Flaw.objects.all().count() == 0
-
-    def test_fail_update_repo(self, monkeypatch):
-        """
-        Test that flaw and snippet are not created if the cvelistV5 repository was not updated.
-        """
-
-        def clone_repo(self):
-            return
-
-        def update_repo(self):
-            raise CVEorgCollectorException
-
-        monkeypatch.setattr(CVEorgCollector, "REPO_PATH", self.repo_path)
-        monkeypatch.setattr(CVEorgCollector, "clone_repo", clone_repo)
-        monkeypatch.setattr(CVEorgCollector, "update_repo", update_repo)
-
-        cc = CVEorgCollector()
-        cc.snippet_creation_enabled = True
-        cc.snippet_creation_start_date = None
-
-        with pytest.raises(CVEorgCollectorException):
-            cc.collect()
-
-        assert Snippet.objects.all().count() == 0
-        assert Flaw.objects.all().count() == 0
-
-    def test_fail_get_repo_changes(self, monkeypatch):
-        """
-        Test that flaw and snippet are not created if the cvelistV5 repository changes were not fetched.
-        """
-
-        def clone_repo(self):
-            return
-
-        def update_repo(self):
-            return
-
-        def get_repo_changes(self):
-            raise CVEorgCollectorException
-
-        monkeypatch.setattr(CVEorgCollector, "REPO_PATH", self.repo_path)
-        monkeypatch.setattr(CVEorgCollector, "clone_repo", clone_repo)
-        monkeypatch.setattr(CVEorgCollector, "update_repo", update_repo)
-        monkeypatch.setattr(CVEorgCollector, "get_repo_changes", get_repo_changes)
-
-        cc = CVEorgCollector()
-        cc.snippet_creation_enabled = True
-        cc.snippet_creation_start_date = None
-
-        with pytest.raises(CVEorgCollectorException):
-            cc.collect()
-
-        assert Snippet.objects.all().count() == 0
-        assert Flaw.objects.all().count() == 0
-
-    def test_fail_get_cve_file_path(self, monkeypatch):
-        """
-        Test that flaw and snippet are not created if the cvelistV5 repository
-        does not contain exactly one file path for a given cve.
-        """
-
-        def clone_repo(self):
-            return
-
-        def update_repo(self):
-            return
-
-        def get_cve_file_path(self, cve="CVE-2024-0181"):
-            raise CVEorgCollectorException
-
-        monkeypatch.setattr(CVEorgCollector, "REPO_PATH", self.repo_path)
-        monkeypatch.setattr(CVEorgCollector, "clone_repo", clone_repo)
-        monkeypatch.setattr(CVEorgCollector, "update_repo", update_repo)
-        monkeypatch.setattr(CVEorgCollector, "get_cve_file_path", get_cve_file_path)
-
-        cc = CVEorgCollector()
-        cc.snippet_creation_enabled = True
-        cc.snippet_creation_start_date = None
-
-        with pytest.raises(CVEorgCollectorException):
-            cc.collect_cve("CVE-2024-0181")
-
-        assert Snippet.objects.all().count() == 0
-        assert Flaw.objects.all().count() == 0
-
     def test_atomicity(self, monkeypatch, mock_keywords, mock_repo):
         """
         Test that flaw and snippet are not created if any error occurs during the flaw creation.

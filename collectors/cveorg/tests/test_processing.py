@@ -1,4 +1,6 @@
 import copy
+import json
+from pathlib import Path
 from typing import Optional
 
 import pytest
@@ -219,20 +221,20 @@ class TestWindowsOnlyCPEFilter:
         ]
         assert _is_windows_only_cve(content) is False
 
-    def test_upsert_raises_for_windows_only_cve(
-        self, windows_os_only_cve_content, tmp_path
-    ):
-        """_upsert_from_file_content must raise CVEorgCollectorValidationError for Windows-only CVEs."""
-        import json
-
-        fixture = tmp_path / "CVE-2026-50462.json"
-        fixture.write_text(json.dumps(windows_os_only_cve_content))
-
+    def test_upsert_raises_for_windows_only_cve(self, windows_os_only_cve_content):
+        """_upsert_from_record must raise CVEorgCollectorValidationError for Windows-only CVEs."""
         collector = CVEorgCollector()
         collector.snippet_creation_enabled = True
         collector.snippet_creation_start_date = None
-
         with pytest.raises(CVEorgCollectorValidationError, match="Windows OS"):
-            collector._upsert_from_file_content(str(fixture))
-
+            collector._upsert_from_record(windows_os_only_cve_content)
         assert Flaw.objects.count() == 0
+
+    def test_upsert_from_record_rejects_unpublished(self):
+        """_upsert_from_record must raise CVEorgCollectorValidationError for non-PUBLISHED CVEs."""
+        fixture = Path(__file__).parent / "cvelistV5" / "CVE-2024-0181.json"
+        record = json.loads(fixture.read_text())
+        record["cveMetadata"]["state"] = "REJECTED"
+        collector = CVEorgCollector()
+        with pytest.raises(CVEorgCollectorValidationError):
+            collector._upsert_from_record(record)

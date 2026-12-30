@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trackers reject linked Affects with components different from Tracker's (OSIDB-5907)
 - Change 'jboss' to 'JIRA' for bts.name sourced from Product Definitions (OSIDB-5954)
 - Switch DELETE responses from 200 to 204 No Content (OSIDB-5778)
+- Implement CVE.org REST API collector to replace git-based collection (OSIDB-6039)
 
 ## [5.24.1] - 2026-12-10
 ### Added
