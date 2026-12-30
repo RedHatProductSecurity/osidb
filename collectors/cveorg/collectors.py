@@ -1,10 +1,7 @@
-import fcntl
-import json
-import os
 import re
 from collections import defaultdict
+from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
 from time import sleep
 from typing import Any, Union
 
@@ -15,14 +12,14 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.taskman.constants import JIRA_AUTH_TOKEN, JIRA_EMAIL
-from collectors.cmd import Cmd
 from collectors.constants import SNIPPET_CREATION_ENABLED
 from collectors.cveorg.affected import upsert_affected_from_record
+from collectors.cveorg.client import CVEorgAPIClient, CVEorgAPIError
 from collectors.cveorg.constants import (
-    CELERY_PVC_PATH,
     CISA_ORG_ID,
     CVEORG_START_DATE,
     KEYWORDS_CHECK_ENABLED,
+    cveorg_api_settings,
 )
 from collectors.cveorg.keywords import get_keywords, should_create_snippet
 from collectors.cveorg.models import Keyword
@@ -148,12 +145,6 @@ class CVEorgCollector(Collector):
 
     BEGINNING = timezone.datetime(2024, 10, 1, tzinfo=timezone.get_current_timezone())
 
-    REPO_URL = "https://github.com/CVEProject/cvelistV5.git"
-
-    REPO_PATH = f"{CELERY_PVC_PATH}/cvelistV5"
-    # Matches e.g. cves/2023/21xxx/CVE-2023-0001.json, cves/2023/22xxx/CVE-2023-22688.json
-    CVE_PATH = r"cves/(?:19|20)\d{2}/.*/CVE-(?:1999|2\d{3})-(?!0{4})(?:0\d{3}|[1-9]\d{3,}).json$"
-
     # From https://cveproject.github.io/cve-schema/schema/docs/#oneOf_i0_containers_cna_descriptions_contains_lang
     EN_LANG = r"^en([_-][A-Za-z]{4})?([_-]([A-Za-z]{2}|[0-9]{3}))?$"
 
@@ -164,194 +155,10 @@ class CVEorgCollector(Collector):
         "cvssV4_0": FlawCVSS.CVSSVersion.VERSION4,
     }
 
-    # Notes for Cmd.run(...) in clone_repo(), _run_repo_git() and get_repo_changes():
-    # - shell=False is used to run the command directly, so that Bash injection is not possible.
-    # - fail_silently=True is used to ignore stderr output. This does not indicate a real failure, but Cmd.run()
-    #   will treat it like one. So we disable this behavior, then check only the return code here instead.
-
-    def clone_repo(self) -> None:
+    def _upsert_from_record(self, file_content: dict) -> tuple[str | None, str | None]:
         """
-        Clone the cvelistV5 repository if it does not exist.
+        Process a parsed CVE record and create or update snippet, flaw and CVSS data.
         """
-        if os.path.isdir(self.REPO_PATH):
-            return
-
-        logger.info("Cloning the cvelistV5 repository...")
-
-        cmd_parts = ("/usr/bin/git", "clone", self.REPO_URL, self.REPO_PATH)
-        result = Cmd.run(
-            cmd_parts, cwd=CELERY_PVC_PATH, fail_silently=True, shell=False
-        )
-        logger.debug(result.stdout)
-
-        if result.returncode == 0:
-            logger.info("The repository was successfully cloned.")
-        else:
-            msg = f"Failed to clone the repository. Returned code: {result.returncode}."
-            logger.error(msg)
-            raise CVEorgCollectorException(msg)
-
-    def update_repo(self) -> None:
-        """Update the checkout, recovering from a failed or interrupted run first.
-
-        Pods share this repository, so flock prevents overlapping updates and
-        cleanup. Git inherits the lock so it stays held if the worker dies but
-        Git is still running. The OS releases it when both processes exit, even
-        after an OOM kill. Leave the lock file on disk; unlike Git's index.lock,
-        its existence does not mean the lock is held.
-
-        The in-progress marker survives an interrupted update so the next run
-        can recover even if the worker died before recording an error.
-
-        Manual Git commands must use the same lock or run with the collector
-        stopped. This relies on the shared filesystem supporting flock.
-        """
-        logger.info("Updating the cvelistV5 repository...")
-        repo = Path(self.REPO_PATH)
-        git_dir = repo / ".git"
-        marker = git_dir / "osidb-update-in-progress"
-        with (git_dir / "osidb-update.lock").open("a") as guard:
-            try:
-                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise CVEorgCollectorException(
-                    "CVE.org repository update is already active; retry after it finishes."
-                ) from exc
-
-            interrupted = marker.exists()
-            if self.metadata.error or interrupted:
-                logger.warning(
-                    "Checking CVE.org repository after a failed/interrupted run."
-                )
-                index_lock = git_dir / "index.lock"
-                if index_lock.exists():
-                    # Only recover locks associated with a managed update.
-                    # An older/unmarked lock may belong to external Git work.
-                    if (
-                        not interrupted
-                        or index_lock.stat().st_mtime < marker.stat().st_mtime
-                    ):
-                        raise CVEorgCollectorException(
-                            "Unowned CVE.org index.lock found; verify no external Git "
-                            "operation is running and remove the stale lock manually."
-                        )
-                    index_lock.unlink()
-                    logger.warning(
-                        "Removed stale CVE.org index.lock from interrupted update."
-                    )
-                # This checkout is an upstream cache, not a place for local
-                # edits. Discard interrupted checkout changes instead of
-                # accumulating recovery stashes on the shared volume.
-                self._run_repo_git(guard, "reset", "--hard", "HEAD")
-                self._run_repo_git(guard, "clean", "-fd")
-                logger.info(
-                    "Discarded local CVE.org changes and removed untracked files."
-                )
-
-            # Retained on failure or OOM termination, even when on_failure never
-            # runs. Do not refresh an old marker until recovery has finished.
-            marker.touch()
-            self._run_repo_git(
-                guard,
-                "-c",
-                "gc.autoDetach=false",
-                "-c",
-                "maintenance.autoDetach=false",
-                "pull",
-                "--ff-only",
-            )
-            marker.unlink()
-            logger.info("CVE.org repository update completed successfully.")
-
-    def _run_repo_git(self, guard, *args):
-        """Run Git while retaining the repository guard in the child process."""
-        result = Cmd.run(
-            ["/usr/bin/git", "-c", f"safe.directory={self.REPO_PATH}", *args],
-            cwd=self.REPO_PATH,
-            shell=False,
-            fail_silently=True,
-            pass_fds=(guard.fileno(),),
-        )
-        if result.returncode:
-            # Git diagnostics can include internal proxy or remote details.
-            logger.debug(
-                "CVE.org git %s diagnostics: stderr: %s stdout: %s",
-                args,
-                result.stderr.strip(),
-                result.stdout.strip(),
-            )
-            message = (
-                f"CVE.org git {' '.join(args)} failed (code {result.returncode}). "
-                "See debug logs for Git diagnostics."
-            )
-            logger.error(message)
-            raise CVEorgCollectorException(message)
-        logger.debug("CVE.org git %s: %s", args, result.stdout)
-        return result.stdout
-
-    def get_repo_changes(self) -> tuple[str, timezone.datetime]:
-        """
-        Fetch recent changes from the cvelistV5 repository specified by timestamps.
-        """
-        period_start = self.metadata.updated_until_dt or self.BEGINNING
-        period_end = timezone.now()
-
-        logger.info("Fetching changes from the cvelistV5 repository...")
-
-        cmd_parts = (
-            "/usr/bin/git",
-            # Our namespaced user is trying to fetch data on a PVC
-            # which we have write access to, but git complains the owner doesn't match
-            "-c",
-            f"safe.directory={self.REPO_PATH}",
-            "log",
-            "--after",
-            str(period_start),
-            "--before",
-            str(period_end),
-            "--name-only",
-            "--pretty=format:",
-        )
-        result = Cmd.run(cmd_parts, cwd=self.REPO_PATH, fail_silently=True, shell=False)
-        logger.debug(result.stdout)
-
-        if result.returncode == 0:
-            logger.info("The repository changes were successfully fetched.")
-        else:
-            msg = f"Failed to fetch the repository changes. Returned code: {result.returncode}."
-            logger.error(msg)
-            raise CVEorgCollectorException(msg)
-
-        return result.stdout, period_end
-
-    def get_cve_file_path(self, cve: str) -> str:
-        """
-        Retrieve the CVE file path from the cvelistV5 repository for a given `cve`.
-        """
-        # Create a path where the CVE file should be stored
-        # E. g. CVE-2024-35339 is stored as "<repo_path>/cves/2024/35xxx/CVE-2024-35339.json"
-        _, year, number = cve.split("-")
-        file_path = f"{self.REPO_PATH}/cves/{year}/{number[:-3]}xxx/{cve}.json"
-
-        if not os.path.isfile(file_path):
-            msg = f"Did not find a file for '{cve}' in the cvelistV5 repository."
-            raise CVEorgCollectorException(msg)
-
-        return file_path
-
-    def _upsert_from_file_content(
-        self, file_path: str
-    ) -> tuple[str | None, str | None]:
-        """
-        Process a CVE JSON file and create or update snippet, flaw, and CVSS data.
-
-        Validates the CVE metadata (checks for blocked CNAs and published state),
-        extracts content, saves snippet and flaw data, and upserts CVSS scores.
-        For existing flaws, updates the MITRE CVE description if changed.
-        """
-        with open(file_path) as file:
-            file_content = json.load(file)
-
         cve = file_content["cveMetadata"]["cveId"]
         assigner_org_id = file_content["cveMetadata"]["assignerOrgId"]
 
@@ -373,7 +180,7 @@ class CVEorgCollector(Collector):
         try:
             content = self.extract_content(file_content)
         except Exception as exc:
-            msg = f"Failed to parse data from the {file_path} file: {exc}"
+            msg = f"Failed to parse data from the {cve} file: {exc}"
             logger.error(msg)
             raise CVEorgCollectorException(msg) from exc
         try:
@@ -402,10 +209,10 @@ class CVEorgCollector(Collector):
 
     def collect_cve(self, cve: str) -> str:
         """
-        Collect vulnerability data for a given `cve` from the cvelistV5 repository and store it in OSIDB.
+        Collect vulnerability data for a given `cve` from the CVE.org search API and store it in OSIDB.
         This method is intended for a manual collector run via the `create_cveorg_flaw` command.
         """
-        if not re.match(CVE_RE_STR, cve):
+        if not re.fullmatch(CVE_RE_STR, cve):
             msg = f"Provided '{cve}' is not a valid CVE string."
             raise CVEorgCollectorException(msg)
 
@@ -413,11 +220,20 @@ class CVEorgCollector(Collector):
         # Celery workers should be able to read/write any information in order to fulfill their jobs
         set_user_acls(settings.ALL_GROUPS)
 
-        self.clone_repo()
-        self.update_repo()
-        file_path = self.get_cve_file_path(cve)
         try:
-            _, new_flaw = self._upsert_from_file_content(file_path)
+            record = CVEorgAPIClient().fetch_record(cve)
+        except CVEorgAPIError as exc:
+            logger.error(exc)
+            raise CVEorgCollectorException(str(exc)) from exc
+        if record is None:
+            msg = (
+                f"{cve} was not found in the CVE.org Search API. "
+                "It may not be indexed yet."
+            )
+            logger.error(msg)
+            return msg
+        try:
+            _, new_flaw = self._upsert_from_record(record)
             return (
                 f"Flaw for {cve} was created successfully."
                 if new_flaw
@@ -444,32 +260,46 @@ class CVEorgCollector(Collector):
         new_snippets = []
         new_flaws = []
 
-        self.clone_repo()
-        self.update_repo()
-        changes, period_end = self.get_repo_changes()
+        client = CVEorgAPIClient()
+        if not client.is_ready():
+            msg = "CVE.org Search API is not ready, skipping this run."
+            logger.error(msg)
+            raise CVEorgCollectorException(msg)
+        end = timezone.now()
+        last_run = self.metadata.updated_until_dt
+        if last_run is None:
+            start = end - timedelta(days=1)
+        else:
+            start = last_run - timedelta(minutes=cveorg_api_settings.overlap_minutes)
+        logger.info("Collecting CVE.org records modified since %s", start)
+        try:
+            # Work in 1-day slices and store progress after each one, so a long
+            # gap is processed in bounded batches and a failure keeps the progress.
+            slice_start = start
+            while slice_start < end:
+                slice_end = min(slice_start + timedelta(days=1), end)
+                for record in client.search(slice_start, slice_end):
+                    try:
+                        new_snippet, new_flaw = self._upsert_from_record(record)
+                        if new_snippet:
+                            new_snippets.append(new_snippet)
+                        if new_flaw:
+                            new_flaws.append(new_flaw)
+                            sleep(1)
+                    except CVEorgCollectorValidationError as exc:
+                        logger.error(exc)
+                        continue
+                    except CVEorgCollectorException as exc:
+                        logger.error(exc)
+                        raise
+                if last_run is None or slice_end > last_run:
+                    self.store(complete=True, updated_until_dt=slice_end)
+                slice_start = slice_end
+        except CVEorgAPIError as exc:
+            logger.error("CVE.org API failure: %s", exc)
+            raise CVEorgCollectorException(str(exc)) from exc
 
-        file_paths = set(
-            f"{self.REPO_PATH}/{f}"
-            for f in changes.split("\n")
-            if re.search(self.CVE_PATH, f)
-        )
-        for file_path in file_paths:
-            try:
-                new_snippet, new_flaw = self._upsert_from_file_content(file_path)
-                if new_snippet:
-                    new_snippets.append(new_snippet)
-                if new_flaw:
-                    new_flaws.append(new_flaw)
-                    sleep(1)
-            except CVEorgCollectorValidationError as exc:
-                logger.error(exc)
-                continue
-            except CVEorgCollectorException as exc:
-                logger.error(exc)
-                raise
-
-        updated_until = period_end
-        self.store(complete=True, updated_until_dt=updated_until)
+        updated_until = end
         msg = (
             f"{self.name} is updated until {updated_until}."
             f"Created snippets: {', '.join(new_snippets) if new_snippets else 'none'}. "

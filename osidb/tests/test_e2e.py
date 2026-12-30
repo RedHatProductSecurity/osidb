@@ -1,3 +1,4 @@
+import json
 import uuid
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from apps.trackers.constants import TRACKERS_API_VERSION
 from apps.workflows.models import Workflow
 from apps.workflows.workflow import WorkflowFramework
 from collectors.cveorg import tests as cveorg_tests
+from collectors.cveorg.client import CVEorgAPIClient
 from collectors.cveorg.collectors import CVEorgCollector
 from collectors.cveorg.models import Keyword
 from collectors.jiraffe.collectors import (
@@ -56,26 +58,19 @@ def mock_repo(monkeypatch) -> None:
     Set testing data and variables to mock the cvelistV5 repository.
     """
     repo_path = f"{Path(cveorg_tests.__file__).resolve().parent}/cvelistV5"
-    cve_path = r"CVE-(?:1999|2\d{3})-(?!0{4})(?:0\d{3}|[1-9]\d{3,}).json$"
 
-    def clone_repo(self):
-        return
+    def search(self, start, end):
+        for cve in (
+            "CVE-2024-0181",
+            "CVE-2024-0203",
+            "CVE-2024-1087",
+            "CVE-2024-4923",
+        ):
+            with open(f"{repo_path}/{cve}.json") as f:
+                yield json.load(f)
 
-    def update_repo(self):
-        return
-
-    def get_repo_changes(self):
-        stdout = "CVE-2024-0181.json\nCVE-2024-0203.json\nCVE-2024-1087.json\nCVE-2024-4923.json\n"
-        period_end = timezone.datetime(
-            2024, 7, 1, tzinfo=timezone.get_current_timezone()
-        )
-        return stdout, period_end
-
-    monkeypatch.setattr(CVEorgCollector, "REPO_PATH", repo_path)
-    monkeypatch.setattr(CVEorgCollector, "CVE_PATH", cve_path)
-    monkeypatch.setattr(CVEorgCollector, "clone_repo", clone_repo)
-    monkeypatch.setattr(CVEorgCollector, "update_repo", update_repo)
-    monkeypatch.setattr(CVEorgCollector, "get_repo_changes", get_repo_changes)
+    monkeypatch.setattr(CVEorgAPIClient, "is_ready", lambda self: True)
+    monkeypatch.setattr(CVEorgAPIClient, "search", search)
 
 
 def tzdatetime(*args):

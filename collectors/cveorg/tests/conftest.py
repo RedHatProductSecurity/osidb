@@ -2,12 +2,10 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from django.utils import timezone
 
-from collectors.cveorg.collectors import CVEorgCollector
+from collectors.cveorg.client import CVEorgAPIClient
 from collectors.cveorg.models import Keyword
 
 
@@ -56,30 +54,28 @@ def mock_repo(monkeypatch, repo_path) -> None:
     """
     Set testing data and variables to mock the cvelistV5 repository.
     """
-    cve_path = r"CVE-(?:1999|2\d{3})-(?!0{4})(?:0\d{3}|[1-9]\d{3,}).json$"
 
-    def clone_repo(self):
-        return
+    def search(self, start, end):
+        for cve in (
+            "CVE-2024-0181",
+            "CVE-2024-0203",
+            "CVE-2024-1087",
+            "CVE-2024-4923",
+        ):
+            with open(f"{repo_path}/{cve}.json") as f:
+                yield json.load(f)
 
-    def update_repo(self):
-        return
+    monkeypatch.setattr(CVEorgAPIClient, "search", search)
 
-    def get_repo_changes(self):
-        stdout = "CVE-2024-0181.json\nCVE-2024-0203.json\nCVE-2024-1087.json\nCVE-2024-4923.json\n"
-        period_end = timezone.datetime(
-            2024, 7, 1, tzinfo=timezone.get_current_timezone()
-        )
-        return stdout, period_end
+    def fetch_record(self, cve_id):
+        path = Path(f"{repo_path}/{cve_id}.json")
+        if not path.exists():
+            return None
+        with open(path) as f:
+            return json.load(f)
 
-    def get_cve_file_path(self, cve):
-        return f"{repo_path}/{cve}.json"
-
-    monkeypatch.setattr(CVEorgCollector, "REPO_PATH", repo_path)
-    monkeypatch.setattr(CVEorgCollector, "CVE_PATH", cve_path)
-    monkeypatch.setattr(CVEorgCollector, "clone_repo", clone_repo)
-    monkeypatch.setattr(CVEorgCollector, "update_repo", update_repo)
-    monkeypatch.setattr(CVEorgCollector, "get_repo_changes", get_repo_changes)
-    monkeypatch.setattr(CVEorgCollector, "get_cve_file_path", get_cve_file_path)
+    monkeypatch.setattr(CVEorgAPIClient, "fetch_record", fetch_record)
+    monkeypatch.setattr(CVEorgAPIClient, "is_ready", lambda self: True)
 
 
 @pytest.fixture
@@ -135,20 +131,6 @@ def repo_git():
         ).stdout
 
     return git
-
-
-@pytest.fixture
-def update_repository():
-    def update(repo, previous_error=False):
-        # Avoid constructing database-backed task metadata for Git-only tests.
-        collector = object.__new__(CVEorgCollector)
-        collector.REPO_PATH = repo
-        collector.metadata = SimpleNamespace(
-            error="previous failure" if previous_error else ""
-        )
-        collector.update_repo()
-
-    return update
 
 
 @pytest.fixture
