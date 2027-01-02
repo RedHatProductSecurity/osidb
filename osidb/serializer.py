@@ -753,6 +753,18 @@ class TrackerSerializer(
             )
 
         affects = validated_data.pop("affects", [])
+
+        # lock the flaws of the affected affects before the affect rows are
+        # written (and before _check_existing_trackers locks the affect
+        # rows) so that the flaw-first lock order matches relink_affects()
+        # and unembargo() and this request cannot deadlock with a
+        # concurrent tracker sync
+        list(
+            Flaw._base_manager.select_for_update(no_key=True)
+            .filter(pk__in={affect.flaw_id for affect in affects})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
         self._check_existing_trackers(affects)
         validated_data.pop("sync_to_bz", None)
         tracker = self.Meta.model(**validated_data)
@@ -833,6 +845,19 @@ class TrackerSerializer(
 
         removed_affects = old_affects - new_affects
         added_affects = new_affects - old_affects
+
+        # lock the flaws of the old and new affects before the affect rows
+        # are written (and before _check_existing_trackers locks the affect
+        # rows) so that the flaw-first lock order matches relink_affects()
+        # and unembargo() and this request cannot deadlock with a
+        # concurrent tracker sync - the retained affects are included as
+        # the tracker save receiver updates their flaws too
+        list(
+            Flaw._base_manager.select_for_update(no_key=True)
+            .filter(pk__in={affect.flaw_id for affect in old_affects | new_affects})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
         self._check_existing_trackers(new_affects, tracker)
 
         # if the tracker doesn't have any ps_components, reject attempts
