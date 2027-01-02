@@ -4,7 +4,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from apps.workflows.constants import WORKFLOWS_API_VERSION_V1
-from apps.workflows.workflow import WorkflowFramework
 from osidb.helpers import get_env
 
 
@@ -68,23 +67,6 @@ def command_curl():
     if test_curl_path is not None:
         return test_curl_path
     return "/usr/bin/curl"
-
-
-@pytest.fixture(autouse=True)
-def clean_workflows():
-    """
-    clean workflow framework before and after every test
-
-        * before so it is not mixed with some leftovers
-        * after so we do not leave any leftovers
-
-    if we do it only before or only after the tests might behave differently
-    when run in batch than when run alone so better to be safe then sorry
-    """
-    workflow_framework = WorkflowFramework()
-    workflow_framework._workflows = []
-    yield  # run test here
-    workflow_framework._workflows = []
 
 
 @pytest.fixture

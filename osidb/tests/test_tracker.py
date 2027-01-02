@@ -10,7 +10,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 
 from apps.taskman.service import TaskResolution
-from osidb.models import Affect, BULabel, Tracker
+from osidb.models import Affect, BULabel, Flaw, Impact, Tracker
 from osidb.tests.factories import (
     AffectFactory,
     FlawFactory,
@@ -495,11 +495,11 @@ class TestTrackerRelinkAffects:
         ps_update_stream = PsUpdateStreamFactory(ps_module=ps_module)
         return ps_module, ps_update_stream
 
-    def _affect(self, ps_update_stream, ps_component="component"):
+    def _affect(self, ps_update_stream, ps_component="component", flaw=None):
         return AffectFactory(
             affectedness=Affect.AffectAffectedness.AFFECTED,
             resolution=Affect.AffectResolution.DELEGATED,
-            flaw=FlawFactory(embargoed=False),
+            flaw=flaw if flaw is not None else FlawFactory(embargoed=False),
             ps_update_stream=ps_update_stream.name,
             ps_component=ps_component,
         )
@@ -694,3 +694,73 @@ class TestTrackerRelinkAffects:
             tracker.relink_affects([affect])
 
         sync_for_flaw.assert_not_called()
+
+    @pytest.mark.enable_signals
+    def test_relink_reclassifies_flaw(self):
+        """
+        linking and unlinking happens through bulk updates which fire no
+        Affect post_save signals so the flaw is reclassified explicitly -
+        the workflow requirement "has trackers" reads the affect-tracker
+        link and is only satisfied once every delegated affect has one
+        """
+        ps_module, ps_update_stream = self._stream()
+        flaw = FlawFactory(
+            embargoed=False,
+            task_key="TASK-RELINK",
+            impact=Impact.MODERATE,
+            cwe_id="CWE-1",
+            cve_description="description",
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
+        affect1 = self._affect(ps_update_stream, ps_component="one", flaw=flaw)
+        affect2 = self._affect(ps_update_stream, ps_component="two", flaw=flaw)
+        tracker1 = self._tracker(ps_module, ps_update_stream, "Done")
+        tracker2 = self._tracker(ps_module, ps_update_stream, "Done")
+
+        # both affects covered - the flaw walks to the end of the workflow
+        tracker1.relink_affects([affect1])
+        tracker2.relink_affects([affect2])
+        flaw.refresh_from_db()
+        assert flaw.workflow_state == "DONE"
+
+        # both affects bare again - the flaw regresses
+        tracker1.relink_affects([])
+        tracker2.relink_affects([])
+        flaw.refresh_from_db()
+        assert flaw.workflow_state == "PRE_SECONDARY_ASSESSMENT"
+
+        # one affect covered is not enough - "has trackers" needs them all
+        tracker1.relink_affects([affect1])
+        flaw.refresh_from_db()
+        assert flaw.workflow_state == "PRE_SECONDARY_ASSESSMENT"
+
+        # the second link completes the requirement
+        tracker2.relink_affects([affect2])
+        flaw.refresh_from_db()
+        assert flaw.workflow_state == "DONE"
+
+    @pytest.mark.enable_signals
+    def test_relink_rolls_back_links_when_reclassification_fails(self):
+        """
+        the link writes and the reclassification they trigger are one unit - a
+        failure in the second must not leave the first committed, which is the
+        exact half-applied state this whole fix exists to prevent
+        """
+        ps_module, ps_update_stream = self._stream()
+        flaw = FlawFactory(
+            embargoed=False,
+            task_key="TASK-ROLLBACK",
+            impact=Impact.MODERATE,
+            cwe_id="CWE-1",
+            cve_description="description",
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
+        affect = self._affect(ps_update_stream, ps_component="one", flaw=flaw)
+        tracker = self._tracker(ps_module, ps_update_stream, "Done")
+
+        with patch.object(Flaw, "save", side_effect=RuntimeError("boom")):
+            with pytest.raises(RuntimeError):
+                tracker.relink_affects([affect])
+
+        affect.refresh_from_db()
+        assert affect.tracker is None
