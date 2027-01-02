@@ -5,8 +5,9 @@ from unittest.mock import patch
 import pytest
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
 from django.db.models.query import QuerySet
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
@@ -52,6 +53,34 @@ class TestEndpointsAffectsV1:
     """
     tests specific to v1/affects endpoint
     """
+
+    def test_product_exclusion_and_include_precedence(
+        self, auth_client, test_api_uri, refresh_v1_view, transactional_db
+    ):
+        product = PsProductFactory()
+        module = PsModuleFactory(ps_product=product)
+        stream = PsUpdateStreamFactory(ps_module=module)
+        flaw = FlawFactory(embargoed=False)
+        affect = AffectFactory(
+            flaw=flaw, ps_module=module.name, ps_update_stream=stream.name
+        )
+        refresh_v1_view()
+        client = auth_client()
+        url = f"{test_api_uri}/affects/{affect.uuid}"
+
+        with CaptureQueriesContext(connection) as queries:
+            response = client.get(url, {"exclude_fields": "ps_product"})
+        assert response.status_code == status.HTTP_200_OK
+        assert "ps_product" not in response.data
+        affect_queries = [q["sql"] for q in queries if 'FROM "affect_v1"' in q["sql"]]
+        assert affect_queries
+        assert all('"osidb_psmodule"' not in sql for sql in affect_queries)
+
+        response = client.get(
+            url, {"exclude_fields": "ps_product", "include_fields": "uuid,ps_product"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["ps_product"] == product.name
 
     @pytest.mark.enable_signals
     def test_get_affect_with_cvss(
