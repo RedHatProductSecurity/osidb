@@ -17,7 +17,10 @@ from apps.taskman.exceptions import JiraTaskErrorException
 from apps.trackers.exceptions import (
     AmbiguousFieldNameError,
     ComponentUnavailableError,
+    MissingEmbargoStatusError,
     MissingJiraProjectMetadata,
+    MissingPriorityError,
+    MissingSecurityLevelError,
     MissingSeverityError,
     MissingSourceError,
     MissingSpecialHandlingError,
@@ -65,6 +68,26 @@ def exception_handler(exc, context):
                 + details
             }
             return Response(data, status=status.HTTP_409_CONFLICT)
+
+    jira_project_fields = {
+        MissingSecurityLevelError: "Security Level",
+        MissingPriorityError: "Priority",
+        MissingEmbargoStatusError: "Embargo Status",
+    }
+    for error_type, field in jira_project_fields.items():
+        if isinstance(exc, error_type):
+            set_rollback()
+            logger.exception(exc)
+            return Response(
+                {
+                    "detail": (
+                        f"The Jira project does not have the required {field} "
+                        "configuration for this tracker. Contact the project or "
+                        "Jira administrators."
+                    )
+                },
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
 
     KNOWN_EXCEPTIONS = (
         # Taskman
