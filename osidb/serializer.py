@@ -752,6 +752,18 @@ class TrackerSerializer(
                 }
             )
 
+        # Match the tracker suggestion policy before creating local or BTS records.
+        if (
+            validated_data["embargoed"]
+            and not ps_update_stream.ps_module.private_trackers_allowed
+        ):
+            raise serializers.ValidationError(
+                {
+                    "embargoed": "This product does not allow embargoed trackers. "
+                    "Wait until the flaw is public before filing a tracker for it."
+                }
+            )
+
         affects = validated_data.pop("affects", [])
         self._check_existing_trackers(affects)
         validated_data.pop("sync_to_bz", None)
