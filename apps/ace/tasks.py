@@ -599,7 +599,6 @@ def _handle_chromium(flaw: Flaw) -> dict[str, int]:
             resolution=Affect.AffectResolution.DELEGATED,
             acl_read=flaw.acl_read,
             acl_write=flaw.acl_write,
-            impact=flaw.impact,
             created_by="AffectCreationEngine",
             updated_by="AffectCreationEngine",
             assist_meta={
@@ -812,7 +811,6 @@ def _handle_go_stdlib(
                 resolution=Affect.AffectResolution.DELEGATED,
                 acl_read=flaw.acl_read,
                 acl_write=flaw.acl_write,
-                impact=flaw.impact,
                 created_by="AffectCreationEngine",
                 updated_by="AffectCreationEngine",
                 assist_meta={

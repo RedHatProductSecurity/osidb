@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Change 'jboss' to 'JIRA' for bts.name sourced from Product Definitions (OSIDB-5954)
 - Switch DELETE responses from 200 to 204 No Content (OSIDB-5778)
 
+### Fixed
+- ACE no longer sets impact overrides on Chromium and Go stdlib builder affects (OSIDB-5999)
+
 ## [5.24.1] - 2026-12-10
 ### Added
 - sync BU label owners to the related OSIM task Contributors (OSIDB-5711)

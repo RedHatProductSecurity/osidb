@@ -2680,7 +2680,9 @@ def test_sync_does_not_set_impact_on_created_affects(
 def test_handle_chromium_creates_affects(chromium_streams):
     from apps.ace.tasks import _handle_chromium
 
-    flaw = FlawFactory(components=["chromium"], embargoed=False)
+    flaw = FlawFactory(
+        components=["chromium"], impact=Impact.IMPORTANT, embargoed=False
+    )
 
     stats = _handle_chromium(flaw)
 
@@ -2691,6 +2693,7 @@ def test_handle_chromium_creates_affects(chromium_streams):
     assert flaw.affects.filter(
         ps_update_stream="epel-all", ps_component="chromium"
     ).exists()
+    assert all(affect.impact == "" for affect in flaw.affects.all())
 
 
 @pytest.mark.django_db
@@ -2943,7 +2946,9 @@ def test_handle_go_stdlib_phase4_creates_builder_affects(
     from apps.ace.constants import GO_STDLIB_BUILDER_PURL
     from apps.ace.tasks import _handle_go_stdlib
 
-    flaw = FlawFactory(components=["golang", "net/http"], embargoed=False)
+    flaw = FlawFactory(
+        components=["golang", "net/http"], impact=Impact.IMPORTANT, embargoed=False
+    )
 
     monkeypatch.setattr("apps.ace.tasks.NewtopiaQuerier", mock_querier({}))
 
@@ -2974,6 +2979,7 @@ def test_handle_go_stdlib_phase4_creates_builder_affects(
         assert str(a.purl) == GO_STDLIB_BUILDER_PURL
         assert a.affectedness == Affect.AffectAffectedness.AFFECTED
         assert a.resolution == Affect.AffectResolution.DELEGATED
+        assert a.impact == ""
 
 
 # ── Purl-less OSV entries (Linux kernel CVE-2026-64189) ──────────────────────

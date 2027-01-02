@@ -4,16 +4,6 @@
 
 
 #***********************************
-### Check podman registries login
-#***********************************
-.PHONY: check-reg
-check-reg:
-	@echo ">Checking podman registries login"
-	@$(podman) login --get-login registry.redhat.io > /dev/null
-	@$(podman) login --get-login quay.io > /dev/null
-
-
-#***********************************
 ### Check that venv exists
 #***********************************
 # NOTE that using make's "conditional syntax" (such as ifeq) would not work for `make dev-env`, because the test would run *before* the venv would get created.
