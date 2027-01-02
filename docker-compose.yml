@@ -216,7 +216,7 @@ services:
         /bin/bash scripts/run-celery-low-standalone.sh
       deploy:
         mode: replicated
-        replicas: ${OSIDB_CELERY_COLLECTORS_WORKERS_NO:-1}
+        replicas: ${OSIDB_CELERY_LOW_WORKERS_NO:-1}
       volumes:
         - ${PWD}:/opt/app-root/src:z
       environment: *celery-env

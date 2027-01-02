@@ -29,6 +29,13 @@ def _route(task_name, kwargs=None):
 
 
 class TestCeleryRouting:
+    def test_only_high_and_low_queues_are_declared(self):
+        """
+        The legacy "default" and "collectors" queues were kept only for the
+        high/low cutover (OSIDB-5513); they must not be reintroduced.
+        """
+        assert {queue.name for queue in app.conf.task_queues} == {"high", "low"}
+
     def test_periodic_collector_tasks_use_low_queue(self):
         """
         Bulk/periodic collector tasks must not share the "high" queue
