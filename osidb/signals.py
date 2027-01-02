@@ -245,11 +245,7 @@ def updated_local_updated_dt_affectcvss(sender, instance, **kwargs):
 
 @receiver(post_save, sender=Affect)
 def create_flaw_labels(sender, instance, created, **kwargs):
-    if created:
-        ProductFamilyLabel.create_from_affect(instance)
-    else:
-        ProductFamilyLabel.update_relevance(instance.flaw)
-    BULabel.sync_for_flaw(instance.flaw)
+    instance.update_flaw_labels(created=created)
 
 
 @receiver(post_delete, sender=Affect)
@@ -278,8 +274,7 @@ def remove_not_affected_justification(sender, instance, **kwargs):
     Remove the not affected justification if the affect has an affectedness different
     to NOT_AFFECTED.
     """
-    if instance.affectedness != Affect.AffectAffectedness.NOTAFFECTED:
-        instance.not_affected_justification = ""
+    instance.clear_not_affected_justification()
 
 
 @receiver(pre_save, sender=Affect)
@@ -294,33 +289,10 @@ def clear_stale_affectedness_explanation(sender, instance, **kwargs):
     If a human manually edited the explanation to something different, it is
     preserved even if affectedness/resolution changed.
     """
-    if getattr(instance, "_auto_resolved", False):
-        # Explanation was just set by auto_resolve or the ACE engine; keep it.
-        # The flag will be cleared in post_save to allow future manual changes.
-        return
-
-    if instance._state.adding:
-        # New instance not from auto_resolve; clear any explanation (should already be empty).
-        instance.affectedness_explanation = ""
-        return
-
-    try:
-        old = Affect.objects.get(uuid=instance.uuid)
-    except Affect.DoesNotExist:
-        return
-
-    # If status didn't change, nothing to do
-    if (
-        old.affectedness == instance.affectedness
-        and old.resolution == instance.resolution
-    ):
-        return
-
-    # Status changed - check if human manually changed the explanation
-    if old.affectedness_explanation == instance.affectedness_explanation:
-        # Explanation unchanged, so clear it since status changed
-        instance.affectedness_explanation = ""
-    # else: human edited the explanation, preserve it
+    old = None
+    if not instance._state.adding and not getattr(instance, "_auto_resolved", False):
+        old = Affect.objects.filter(uuid=instance.uuid).first()
+    instance.clear_stale_affectedness_explanation(old)
 
 
 @receiver(post_save, sender=Affect)
@@ -397,11 +369,11 @@ def update_denormalized_ps_module(sender, instance, **kwargs):
 @receiver(pre_save, sender=Tracker)
 def mirror_parent_cve_id(sender, instance, **kwargs):
     if sender is Affect:
-        parent = instance.flaw
+        instance.mirror_parent_cve_id()
     else:
         parent = instance.affects.first()
-    if parent:
-        instance.cve_id = parent.cve_id
+        if parent:
+            instance.cve_id = parent.cve_id
 
 
 @receiver(pre_save, sender=Affect)
@@ -409,17 +381,8 @@ def update_denormalized_labels_on_affect_change(sender, instance, **kwargs):
     """
     Update denormalized labels when ps_module or ps_component change.
     """
-    if instance._state.adding:
-        # New affect - always update labels
-        instance.update_denormalized_labels()
-    else:
-        # Existing affect - check if ps_module or ps_component changed
-        db_instance = Affect.objects.get(pk=instance.pk)
-        if (
-            instance.ps_module != db_instance.ps_module
-            or instance.ps_component != db_instance.ps_component
-        ):
-            instance.update_denormalized_labels()
+    old = None if instance._state.adding else Affect.objects.get(pk=instance.pk)
+    instance.refresh_denormalized_labels(old)
 
 
 @receiver(pre_save, sender=Flaw)
