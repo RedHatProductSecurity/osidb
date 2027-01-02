@@ -1,4 +1,5 @@
 import json
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -291,13 +292,25 @@ class SyncManager(models.Model):
         logger.info(f"{cls.__name__} {sync_id}: Sync finished successfully")
 
     @classmethod
-    def failed(cls, sync_id, exception, permanent=False):
+    def failed(
+        cls,
+        sync_id,
+        exception,
+        permanent=False,
+        *,
+        task_args=None,
+        task_kwargs=None,
+    ):
         """
         This method has to be called when sync_task fails.
 
         :param sync_id: Unique ID for synchronized data object.
         :param exception: Exception which caused the failure.
         :param permanent: Set to True if problem cannot be solved by running sync_task later.
+        :param task_args: Original positional args of the failed sync task. When
+            omitted, the DLS entry is marked non-replayable rather than storing
+            fabricated context.
+        :param task_kwargs: Original keyword args of the failed sync task.
         """
         manager = cls.objects.get(name=cls.__name__, sync_id=sync_id)
         manager.update_synced_links()
@@ -323,6 +336,41 @@ class SyncManager(models.Model):
             f"{cls.__name__} {sync_id}: Sync failed {failure_type} "
             f"({exception.__class__.__name__}: {error_msg})"
         )
+
+        # Write to Dead Letter Store if permanently failed
+        if updated_permanently_failed:
+            try:
+                from osidb.dls import write_to_dls
+
+                # Generate a synthetic task_id from sync_id and timestamp
+                # (SyncManager tasks may not have a Celery task_id in context)
+                task_id = f"{cls.__name__}_{sync_id}_{int(timezone.now().timestamp())}"
+                task_name = getattr(cls.sync_task, "name", cls.__name__)
+                has_task_context = task_args is not None and task_kwargs is not None
+
+                write_to_dls(
+                    task_id=task_id,
+                    task_name=task_name,
+                    # Never present fabricated args/kwargs as replayable context.
+                    args=tuple(task_args) if has_task_context else (),
+                    kwargs=dict(task_kwargs) if has_task_context else {},
+                    exception=exception,
+                    traceback_str="".join(
+                        traceback.format_exception(
+                            type(exception), exception, exception.__traceback__
+                        )
+                    ),
+                    original_queue="default",
+                    retries=updated_last_consecutive_failures,
+                    sync_id=sync_id,
+                    manager_name=cls.__name__,
+                    consecutive_failures=updated_last_consecutive_failures,
+                    replayable=has_task_context,
+                )
+            except Exception as dls_error:
+                # Don't let DLS failures break the failure handling
+                logger.error(f"Failed to write to DLS: {dls_error}")
+
         raise exception
 
     def revoke_sync_task(self, celery_task):
@@ -693,7 +741,13 @@ class BZTrackerDownloadManager(SyncManager):
             elif not affects:
                 raise RuntimeError("No Affects found")
         except Exception as e:
-            BZTrackerDownloadManager.failed(tracker_id, e, permanent=permanent)
+            BZTrackerDownloadManager.failed(
+                tracker_id,
+                e,
+                permanent=permanent,
+                task_args=task.request.args,
+                task_kwargs=task.request.kwargs,
+            )
         else:
             BZTrackerDownloadManager.finished(tracker_id)
         finally:
@@ -801,7 +855,12 @@ class BZSyncManager(SyncManager):
                 flaw = Flaw.objects.get(uuid=flaw_id)
                 flaw._perform_bzsync()
         except Exception as e:
-            BZSyncManager.failed(flaw_id, e)
+            BZSyncManager.failed(
+                flaw_id,
+                e,
+                task_args=task.request.args,
+                task_kwargs=task.request.kwargs,
+            )
         else:
             BZSyncManager.finished(flaw_id)
 
@@ -876,7 +935,12 @@ class JiraTaskSyncManager(SyncManager):
                 flaw._create_or_update_task()
 
         except Exception as e:
-            JiraTaskSyncManager.failed(flaw_id, e)
+            JiraTaskSyncManager.failed(
+                flaw_id,
+                e,
+                task_args=task.request.args,
+                task_kwargs=task.request.kwargs,
+            )
         else:
             JiraTaskSyncManager.finished(flaw_id)
 
@@ -931,7 +995,12 @@ class JiraTaskTransitionManager(SyncManager):
                 flaw._transition_task()
 
         except Exception as e:
-            JiraTaskTransitionManager.failed(flaw_id, e)
+            JiraTaskTransitionManager.failed(
+                flaw_id,
+                e,
+                task_args=task.request.args,
+                task_kwargs=task.request.kwargs,
+            )
         else:
             JiraTaskTransitionManager.finished(flaw_id)
 
@@ -1060,6 +1129,12 @@ class JiraTrackerDownloadManager(SyncManager):
             elif not affects:
                 raise RuntimeError("No Affects found")
         except Exception as e:
-            JiraTrackerDownloadManager.failed(tracker_id, e, permanent=permanent)
+            JiraTrackerDownloadManager.failed(
+                tracker_id,
+                e,
+                permanent=permanent,
+                task_args=task.request.args,
+                task_kwargs=task.request.kwargs,
+            )
         else:
             JiraTrackerDownloadManager.finished(tracker_id)
