@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from django.core.management import call_command
 from django.utils import timezone
 from django.utils.timezone import datetime, make_aware
 from jira.exceptions import JIRAError
@@ -164,6 +165,22 @@ class TestCVEorgCollector:
         cc.collect_cve(cve_id)
 
         assert Flaw.objects.count() == 0
+
+    @pytest.mark.parametrize("override", [False, True])
+    def test_manual_command_blocklisted_cna(
+        self, mock_keywords, mock_repo, monkeypatch, override
+    ):
+        cve_id = "CVE-2018-9208"
+        # Avoid external synchronization while exercising real snippet/flaw creation.
+        monkeypatch.setattr("apps.taskman.mixins.JIRA_TASKMAN_AUTO_SYNC_FLAW", False)
+        monkeypatch.setattr("osidb.models.flaw.flaw.JIRA_TASKMAN_AUTO_SYNC_FLAW", False)
+        monkeypatch.setattr("osidb.models.flaw.flaw.SYNC_FLAWS_TO_BZ", False)
+
+        args = [cve_id] + (["--ignore-cna-blocklist"] if override else [])
+        call_command("create_cveorg_flaw", *args)
+
+        assert Flaw.objects.filter(cve_id=cve_id).exists() is override
+        assert Snippet.objects.filter(external_id=cve_id).exists() is override
 
     @pytest.mark.vcr
     @pytest.mark.default_cassette(

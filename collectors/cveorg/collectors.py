@@ -340,13 +340,14 @@ class CVEorgCollector(Collector):
         return file_path
 
     def _upsert_from_file_content(
-        self, file_path: str
+        self, file_path: str, *, ignore_cna_blocklist: bool = False
     ) -> tuple[str | None, str | None]:
         """
         Process a CVE JSON file and create or update snippet, flaw, and CVSS data.
 
-        Validates the CVE metadata (checks for blocked CNAs and published state),
-        extracts content, saves snippet and flaw data, and upserts CVSS scores.
+        Validates the CVE metadata (checks for blocked CNAs unless explicitly
+        bypassed, and published state), extracts content, saves snippet and
+        flaw data, and upserts CVSS scores.
         For existing flaws, updates the MITRE CVE description if changed.
         """
         with open(file_path) as file:
@@ -355,7 +356,9 @@ class CVEorgCollector(Collector):
         cve = file_content["cveMetadata"]["cveId"]
         assigner_org_id = file_content["cveMetadata"]["assignerOrgId"]
 
-        if assigner_org_id in get_keywords(Keyword.Type.ASSIGNER_ORG_ID_BLOCKLIST):
+        if not ignore_cna_blocklist and assigner_org_id in get_keywords(
+            Keyword.Type.ASSIGNER_ORG_ID_BLOCKLIST
+        ):
             raise CVEorgCollectorValidationError(
                 f"Skipping '{cve}' because it assigned by a blocked CNA. assignerOrgId: {assigner_org_id}"
             )
@@ -400,7 +403,7 @@ class CVEorgCollector(Collector):
             )
             raise CVEorgCollectorException(message) from exc
 
-    def collect_cve(self, cve: str) -> str:
+    def collect_cve(self, cve: str, *, ignore_cna_blocklist: bool = False) -> str:
         """
         Collect vulnerability data for a given `cve` from the cvelistV5 repository and store it in OSIDB.
         This method is intended for a manual collector run via the `create_cveorg_flaw` command.
@@ -417,7 +420,9 @@ class CVEorgCollector(Collector):
         self.update_repo()
         file_path = self.get_cve_file_path(cve)
         try:
-            _, new_flaw = self._upsert_from_file_content(file_path)
+            _, new_flaw = self._upsert_from_file_content(
+                file_path, ignore_cna_blocklist=ignore_cna_blocklist
+            )
             return (
                 f"Flaw for {cve} was created successfully."
                 if new_flaw
