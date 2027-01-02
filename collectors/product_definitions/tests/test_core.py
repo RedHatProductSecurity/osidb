@@ -1,14 +1,33 @@
 from typing import Type
+from unittest.mock import patch
 
 import pytest
 from django.db import models
 
 from osidb.helpers import get_model_fields
-from osidb.models import Impact, PsContact, PsModule, PsProduct, PsUpdateStream
+from osidb.models import (
+    Affect,
+    Impact,
+    PsContact,
+    PsModule,
+    PsProduct,
+    PsUpdateStream,
+    Tracker,
+)
+from osidb.tests.factories import (
+    AffectFactory,
+    FlawFactory,
+    PsModuleFactory,
+    PsProductFactory,
+    PsUpdateStreamFactory,
+    TrackerFactory,
+)
 
 from ..constants import PROPERTIES_MAP
 from ..core import (
+    close_inactive_stream_delegated_affects,
     fetch_product_definitions,
+    get_inactive_stream_delegated_affects,
     sanitize_product_definitions,
     sync_ps_contacts,
     sync_ps_products_modules,
@@ -233,3 +252,165 @@ class TestProductDefinitionsCollection:
             "fuse-7",
             "fuse-7.0.0",
         ]
+
+    def test_inactive_stream_delegated_candidates(self):
+        """
+        only DELEGATED affects without a tracker on inactive streams are selected for closing
+        """
+        ps_product = PsProductFactory()
+        ps_module = PsModuleFactory(ps_product=ps_product)
+        inactive = PsUpdateStreamFactory(ps_module=ps_module, active_to_ps_module=None)
+        active = PsUpdateStreamFactory(ps_module=ps_module)
+        flaw = FlawFactory()
+        affected = Affect.AffectAffectedness.AFFECTED
+        delegated = Affect.AffectResolution.DELEGATED
+        # the only expected candidate
+        target = AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        # inactive stream but with an open tracker
+        with_tracker = AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        TrackerFactory(
+            affects=[with_tracker],
+            embargoed=flaw.embargoed,
+            ps_update_stream=inactive.name,
+            status="NEW",
+            type=Tracker.BTS2TYPE[ps_module.bts_name],
+        )
+        # inactive stream but with a closed tracker
+        with_closed_tracker = AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        TrackerFactory(
+            affects=[with_closed_tracker],
+            embargoed=flaw.embargoed,
+            ps_update_stream=inactive.name,
+            status="CLOSED",
+            type=Tracker.BTS2TYPE[ps_module.bts_name],
+        )
+        # active stream
+        AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=active.name,
+        )
+        # inactive stream but not AFFECTED:DELEGATED
+        AffectFactory(
+            flaw=flaw,
+            affectedness=Affect.AffectAffectedness.NEW,
+            ps_update_stream=inactive.name,
+        )
+        candidates = get_inactive_stream_delegated_affects()
+        assert {affect.uuid for affect in candidates} == {target.uuid}
+
+    def test_close_inactive_stream_delegated_affects(self):
+        ps_module = PsModuleFactory(ps_product=PsProductFactory())
+        inactive = PsUpdateStreamFactory(ps_module=ps_module, active_to_ps_module=None)
+        active = PsUpdateStreamFactory(ps_module=ps_module)
+        flaw = FlawFactory()
+        affected = Affect.AffectAffectedness.AFFECTED
+        delegated = Affect.AffectResolution.DELEGATED
+        target = AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        untouched = AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=active.name,
+        )
+        original_ps_module = target.ps_module
+        original_team = target.team
+        assert close_inactive_stream_delegated_affects() == 1
+        target.refresh_from_db()
+        untouched.refresh_from_db()
+        assert target.affectedness == affected
+        assert target.resolution == Affect.AffectResolution.OOSS
+        assert target.affectedness_explanation
+        assert target.ps_module == original_ps_module
+        assert target.team == original_team
+        assert untouched.resolution == delegated
+        assert close_inactive_stream_delegated_affects() == 0
+
+    def test_close_inactive_stream_delegated_affects_isolates_failure(self):
+        ps_module = PsModuleFactory(ps_product=PsProductFactory())
+        inactive = PsUpdateStreamFactory(ps_module=ps_module, active_to_ps_module=None)
+        affected = Affect.AffectAffectedness.AFFECTED
+        delegated = Affect.AffectResolution.DELEGATED
+        bad_flaw = FlawFactory()
+        good_flaw = FlawFactory()
+        bad_affect = AffectFactory(
+            flaw=bad_flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        good_affect = AffectFactory(
+            flaw=good_flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        original_save = Affect.save
+
+        def failing_save(self, *args, **kwargs):
+            if self.uuid == bad_affect.uuid:
+                raise RuntimeError("boom")
+            return original_save(self, *args, **kwargs)
+
+        with patch.object(Affect, "save", failing_save):
+            assert close_inactive_stream_delegated_affects() == 1
+        bad_affect.refresh_from_db()
+        good_affect.refresh_from_db()
+        assert bad_affect.resolution == delegated
+        assert good_affect.resolution == Affect.AffectResolution.OOSS
+
+    def test_close_inactive_stream_delegated_affects_rolls_back_flaw(self):
+        ps_module = PsModuleFactory(ps_product=PsProductFactory())
+        inactive = PsUpdateStreamFactory(ps_module=ps_module, active_to_ps_module=None)
+        affected = Affect.AffectAffectedness.AFFECTED
+        delegated = Affect.AffectResolution.DELEGATED
+        flaw = FlawFactory()
+        first = AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        second = AffectFactory(
+            flaw=flaw,
+            affectedness=affected,
+            resolution=delegated,
+            ps_update_stream=inactive.name,
+        )
+        assert first.uuid != second.uuid
+        original_save = Affect.save
+        saved = []
+
+        def failing_save(self, *args, **kwargs):
+            if saved and self.uuid != saved[0]:
+                raise RuntimeError("boom")
+            saved.append(self.uuid)
+            return original_save(self, *args, **kwargs)
+
+        with patch.object(Affect, "save", failing_save):
+            assert close_inactive_stream_delegated_affects() == 0
+        first.refresh_from_db()
+        second.refresh_from_db()
+        assert first.resolution == delegated
+        assert second.resolution == delegated
