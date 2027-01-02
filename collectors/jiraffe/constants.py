@@ -26,6 +26,11 @@ JIRA_DIRECT_LINK_TYPE = "Triggers"
 # Jira label containing Bugzilla ID
 JIRA_BZ_ID_LABEL_RE = re.compile(r"flaw:bz#(\d+)")
 
+# Historical local-only synchronization marker in Tracker.meta_attr. Cleared
+# after a successful Jira update. This it is not a cache of current project status,
+# this is a helper to allow the collector to ignore the remote visibility when OSIDB tracker is public
+JIRA_ARCHIVED_PROJECT = "jira_archived_project"
+
 JIRA_METADATA_COLLECTOR_ENABLED = get_env(
     "JIRA_METADATA_COLLECTOR_ENABLED", default="True", is_bool=True
 )

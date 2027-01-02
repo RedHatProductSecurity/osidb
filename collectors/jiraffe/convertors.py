@@ -19,7 +19,7 @@ from ..utils import (
     get_module_from_update_stream,
     tracker_parse_update_stream_component,
 )
-from .constants import JIRA_DT_FULL_FMT
+from .constants import JIRA_ARCHIVED_PROJECT, JIRA_DT_FULL_FMT
 
 logger = logging.getLogger(__name__)
 
@@ -141,9 +141,27 @@ class TrackerSaver:
         """
         save the tracker with its context to DB
         """
-        # wrap this in an atomic transaction so that
-        # we don't query this tracker during the process
+        # Keep reconciliation, persistence and link changes in one transaction.
         with transaction.atomic():
+            if self.tracker.type == Tracker.TrackerType.JIRA:
+                # Conversion may predate a committed local unembargo. Re-read
+                # the override under the same row lock held through the UPDATE,
+                # rather than trusting the prepared download's ACLs/marker.
+                current = (
+                    Tracker.objects.select_for_update(no_key=True)
+                    .filter(pk=self.tracker.pk)
+                    .values("acl_read", "acl_write", "meta_attr")
+                    .first()
+                )
+                if current is not None:
+                    if project_id := current["meta_attr"].get(JIRA_ARCHIVED_PROJECT):
+                        self.tracker.acl_read = current["acl_read"]
+                        self.tracker.acl_write = current["acl_write"]
+                        self.tracker.meta_attr[JIRA_ARCHIVED_PROJECT] = project_id
+                    else:
+                        # A successful explicit sync may have cleared it since
+                        # this download was prepared; do not resurrect it.
+                        self.tracker.meta_attr.pop(JIRA_ARCHIVED_PROJECT, None)
             self.tracker.save(
                 # we want to store the original timestamps
                 # so we turn off assigning the automatic ones
@@ -233,6 +251,7 @@ class TrackerConvertor:
         # Tracker already has latest data from BTS
         if tracker and tracker.updated_dt >= self.tracker_data["updated_dt"]:
             return None
+
         tracker = Tracker.objects.create_tracker(
             affect=None,
             _type=self.type,
