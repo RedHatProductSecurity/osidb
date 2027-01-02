@@ -1,4 +1,4 @@
-from osidb.models import Affect, Flaw, Impact, PsUpdateStream
+from osidb.models import Affect, Impact, PsUpdateStream
 
 from .default_handler import DefaultHandler
 
@@ -19,7 +19,4 @@ class MajorIncidentHandler(DefaultHandler):
         check whether the hanler is applicable to the given affect
         the caller is responsible for checking the applicability before getting the offer
         """
-        return affect.flaw.major_incident_state in [
-            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
-            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
-        ]
+        return affect.flaw.is_kev_or_major_incident

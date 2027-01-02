@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 ### Changed
+- Exempt approved KEVs and Major Incidents from the PS update stream minimum impact threshold so their Affects can be AFFECTED:DELEGATED and trackers filed regardless of impact (OSIDB-5983)
 - The ps_component for Trackers is now a column, instead of a value in meta_attr (OSIDB-5960)
 - Drop vulnerability-draft Bugzilla component from flaw filing (OSIDB-5977)
 - Trackers reject linked Affects with components different from Tracker's (OSIDB-5907)

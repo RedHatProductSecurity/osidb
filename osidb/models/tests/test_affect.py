@@ -1,11 +1,12 @@
 import pytest
 from django.core.exceptions import ValidationError
 
-from osidb.models import Affect, Impact, Tracker
+from osidb.models import Affect, Flaw, FlawCVSS, Impact, Tracker
 from osidb.models.ps_constants import UbiPackage
 from osidb.tests.factories import (
     AffectCVSSFactory,
     AffectFactory,
+    FlawCVSSFactory,
     FlawFactory,
     PsModuleFactory,
     PsProductFactory,
@@ -370,7 +371,10 @@ class TestAffect:
             active_to_ps_module=ps_module,
             impact=Impact.CRITICAL,
         )
-        flaw = FlawFactory(impact=Impact.IMPORTANT)
+        flaw = FlawFactory(
+            impact=Impact.IMPORTANT,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
         with pytest.raises(ValidationError) as exc_info:
             AffectFactory(
                 flaw=flaw,
@@ -394,7 +398,10 @@ class TestAffect:
             active_to_ps_module=ps_module,
             impact="",
         )
-        flaw = FlawFactory(impact=Impact.CRITICAL)
+        flaw = FlawFactory(
+            impact=Impact.CRITICAL,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
         affect = AffectFactory(
             flaw=flaw,
             ps_update_stream=ps_update_stream.name,
@@ -426,7 +433,10 @@ class TestAffect:
             active_to_ps_module=ps_module,
             impact=Impact.CRITICAL,
         )
-        flaw = FlawFactory(impact=Impact.IMPORTANT)
+        flaw = FlawFactory(
+            impact=Impact.IMPORTANT,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
         # created below the threshold but not delegated, so it is allowed
         affect = AffectFactory(
             flaw=flaw,
@@ -454,7 +464,10 @@ class TestAffect:
             active_to_ps_module=ps_module,
             impact=Impact.IMPORTANT,
         )
-        flaw = FlawFactory(impact=Impact.CRITICAL)
+        flaw = FlawFactory(
+            impact=Impact.CRITICAL,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
         # created delegated above the threshold, so it is allowed
         affect = AffectFactory(
             flaw=flaw,
@@ -511,6 +524,185 @@ class TestAffect:
             impact=Impact.LOW,
         )
         assert affect.resolution == Affect.AffectResolution.DELEGATED
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    @pytest.mark.parametrize(
+        "flaw_impact,affect_impact",
+        [
+            # affect impact override below the threshold
+            (Impact.CRITICAL, Impact.LOW),
+            (Impact.CRITICAL, Impact.MODERATE),
+            (Impact.CRITICAL, Impact.IMPORTANT),
+            # no override: the aggregated impact falls back to the flaw impact
+            (Impact.MODERATE, ""),
+        ],
+    )
+    def test_validate_delegated_below_stream_impact_kev_mi(
+        self, state, flaw_impact, affect_impact
+    ):
+        """
+        A new AFFECTED:DELEGATED affect below the stream's threshold is accepted
+        when the flaw is an approved KEV or major incident.
+        """
+        ps_module = PsModuleFactory(ps_product=PsProductFactory(business_unit="RHEL"))
+        ps_update_stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            impact=Impact.CRITICAL,
+        )
+        flaw = FlawFactory(impact=flaw_impact, major_incident_state=state)
+        affect = AffectFactory(
+            flaw=flaw,
+            ps_update_stream=ps_update_stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            impact=affect_impact,
+        )
+        assert affect.resolution == Affect.AffectResolution.DELEGATED
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.MINOR_INCIDENT_APPROVED,
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_REQUESTED,
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_REJECTED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_REQUESTED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_REJECTED,
+        ],
+    )
+    def test_validate_delegated_below_stream_impact_non_approved(self, state):
+        """Non-approved KEV/MI states do not bypass the stream impact threshold."""
+        ps_module = PsModuleFactory(ps_product=PsProductFactory(business_unit="RHEL"))
+        ps_update_stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            impact=Impact.CRITICAL,
+        )
+        flaw = FlawFactory(impact=Impact.IMPORTANT, major_incident_state=state)
+        with pytest.raises(ValidationError) as exc_info:
+            AffectFactory(
+                flaw=flaw,
+                ps_update_stream=ps_update_stream.name,
+                affectedness=Affect.AffectAffectedness.AFFECTED,
+                resolution=Affect.AffectResolution.DELEGATED,
+                impact=Impact.IMPORTANT,
+            )
+        assert "below the minimum impact" in str(exc_info.value)
+        assert "CRITICAL" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    def test_validate_transition_to_delegated_below_stream_impact_kev_mi(self, state):
+        """
+        An existing below-threshold affect newly transitioned into
+        AFFECTED:DELEGATED is accepted for approved KEV and major incidents.
+        """
+        ps_module = PsModuleFactory(ps_product=PsProductFactory(business_unit="RHEL"))
+        ps_update_stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            impact=Impact.CRITICAL,
+        )
+        flaw = FlawFactory(impact=Impact.IMPORTANT, major_incident_state=state)
+        # created below the threshold but not delegated, so it is allowed
+        affect = AffectFactory(
+            flaw=flaw,
+            ps_update_stream=ps_update_stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DEFER,
+            impact=Impact.IMPORTANT,
+        )
+
+        # transitioning it into DELEGATED below the threshold is allowed for KEV/MI
+        affect.resolution = Affect.AffectResolution.DELEGATED
+        affect.save()
+        assert affect.resolution == Affect.AffectResolution.DELEGATED
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    def test_validate_existing_delegated_below_stream_impact_kev_mi_no_alert(
+        self, state
+    ):
+        """
+        An existing AFFECTED:DELEGATED affect that ends up below the threshold
+        does not get the migration alert when the flaw is an approved KEV
+        or major incident.
+        """
+        ps_module = PsModuleFactory(ps_product=PsProductFactory(business_unit="RHEL"))
+        ps_update_stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            impact="",
+        )
+        flaw = FlawFactory(impact=Impact.CRITICAL, major_incident_state=state)
+        affect = AffectFactory(
+            flaw=flaw,
+            ps_update_stream=ps_update_stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            impact=Impact.IMPORTANT,
+        )
+
+        # the stream raises its minimum impact above the existing affect's impact
+        ps_update_stream.impact = Impact.CRITICAL
+        ps_update_stream.save()
+
+        affect.save()
+        assert not affect.valid_alerts.filter(
+            name="affect_delegated_below_stream_impact"
+        ).exists()
+
+    def test_validate_delegated_below_stream_impact_exemption_lost(self):
+        """
+        An existing below-threshold AFFECTED:DELEGATED affect gets the migration
+        alert once the KEV/MI approval is revoked.
+        """
+        ps_module = PsModuleFactory(ps_product=PsProductFactory(business_unit="RHEL"))
+        ps_update_stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            impact=Impact.CRITICAL,
+        )
+        flaw = FlawFactory(
+            impact=Impact.CRITICAL,
+            major_incident_state=Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        )
+        # created below the threshold under the KEV/MI exemption, so it is allowed
+        affect = AffectFactory(
+            flaw=flaw,
+            ps_update_stream=ps_update_stream.name,
+            affectedness=Affect.AffectAffectedness.AFFECTED,
+            resolution=Affect.AffectResolution.DELEGATED,
+            impact=Impact.IMPORTANT,
+        )
+
+        # revoke the major incident approval
+        flaw.major_incident_state = Flaw.FlawMajorIncident.MAJOR_INCIDENT_REJECTED
+        flaw.save()
+
+        # re-saving the affect must not raise ...
+        affect.save()
+
+        # ... but records an alert prompting migration of its resolution
+        assert affect.valid_alerts.filter(
+            name="affect_delegated_below_stream_impact"
+        ).exists()
 
     @pytest.mark.parametrize(
         "purl",
@@ -848,6 +1040,102 @@ class TestAutoResolve:
         affect.auto_resolve()
         assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
         assert affect.resolution == Affect.AffectResolution.DELEGATED
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    def test_delegated_below_stream_impact_threshold_kev_mi(
+        self, state, ps_stream_with_impact_threshold
+    ):
+        """Approved KEV/MI are not deferred by the stream impact threshold."""
+        stream = ps_stream_with_impact_threshold(Impact.CRITICAL)
+        affect = AffectFactory.build(
+            flaw=FlawFactory(impact=Impact.IMPORTANT, major_incident_state=state),
+            ps_update_stream=stream.name,
+            impact=Impact.IMPORTANT,
+        )
+        affect.auto_resolve()
+        assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+        assert affect.resolution == Affect.AffectResolution.DELEGATED
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    def test_delegated_kev_mi_moderate_high_cvss_below_stream_impact_threshold(
+        self, state, ps_stream_with_impact_threshold
+    ):
+        """
+        Approved KEV/MI with MODERATE impact and a high CVSS score are not
+        deferred by the stream impact threshold.
+        """
+        stream = ps_stream_with_impact_threshold(Impact.CRITICAL)
+        flaw = FlawFactory(impact=Impact.MODERATE, major_incident_state=state)
+        FlawCVSSFactory(
+            flaw=flaw,
+            issuer=FlawCVSS.CVSSIssuer.REDHAT,
+            version=FlawCVSS.CVSSVersion.VERSION3,
+            vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",  # score 7.5
+        )
+        affect = AffectFactory.build(
+            flaw=flaw,
+            ps_update_stream=stream.name,
+            impact=Impact.MODERATE,
+        )
+        affect.auto_resolve()
+        assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+        assert affect.resolution == Affect.AffectResolution.DELEGATED
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    def test_defer_kev_mi_low_impact(self, state, ps_stream_with_impact_threshold):
+        """The LOW impact DEFER rule still applies to approved KEV/MI."""
+        stream = ps_stream_with_impact_threshold(Impact.CRITICAL)
+        affect = AffectFactory.build(
+            flaw=FlawFactory(impact=Impact.LOW, major_incident_state=state),
+            ps_update_stream=stream.name,
+            impact=Impact.LOW,
+        )
+        affect.auto_resolve()
+        assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+        assert affect.resolution == Affect.AffectResolution.DEFER
+        assert "Impact is LOW" in affect.affectedness_explanation
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    def test_defer_kev_mi_moderate_without_high_cvss(
+        self, state, ps_stream_with_impact_threshold
+    ):
+        """
+        The MODERATE-without-high-CVSS DEFER rule still applies to approved KEV/MI.
+        """
+        stream = ps_stream_with_impact_threshold(Impact.CRITICAL)
+        affect = AffectFactory.build(
+            flaw=FlawFactory(impact=Impact.MODERATE, major_incident_state=state),
+            ps_update_stream=stream.name,
+            impact=Impact.MODERATE,
+        )
+        affect.auto_resolve()
+        assert affect.affectedness == Affect.AffectAffectedness.AFFECTED
+        assert affect.resolution == Affect.AffectResolution.DEFER
+        assert "below 7.0" in affect.affectedness_explanation
 
     # ── Hummingbird (HUM) skips mod7 DEFER check ────────────────────────────
 

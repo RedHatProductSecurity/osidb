@@ -13,9 +13,10 @@ from apps.trackers.product_definition_handlers.major_incident_handler import (
 )
 from apps.trackers.product_definition_handlers.moderate_handler import ModerateHandler
 from apps.trackers.product_definition_handlers.unacked_handler import UnackedHandler
-from osidb.models import Affect, Flaw, Impact, PsUpdateStream, Tracker
+from osidb.models import Affect, Flaw, FlawCVSS, Impact, PsUpdateStream, Tracker
 from osidb.tests.factories import (
     AffectFactory,
+    FlawCVSSFactory,
     FlawFactory,
     PsModuleFactory,
     PsUpdateStreamFactory,
@@ -1427,7 +1428,10 @@ class TestStreamImpactThreshold:
         # the flaw stays CRITICAL while the affect impact is downgraded, so the
         # gate must key off the affect's aggregated impact - not the flaw impact
         # the caller passes in - to honour the threshold
-        flaw = FlawFactory(impact=Impact.CRITICAL)
+        flaw = FlawFactory(
+            impact=Impact.CRITICAL,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
         affect = AffectFactory(
             flaw=flaw,
             impact=affect_impact,
@@ -1460,6 +1464,101 @@ class TestStreamImpactThreshold:
         offer = ProductDefinitionRules().file_tracker_offer(affect, Impact.LOW, stream)
         assert offer is not None
         assert offer["ps_update_stream"] == stream.name
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED,
+        ],
+    )
+    def test_offer_below_stream_impact_for_kev_mi(self, state):
+        """
+        Approved KEV/MI get a pre-selected tracker offer even when the affect's
+        aggregated impact is below the stream's impact threshold.
+        """
+        ps_module = PsModuleFactory()
+        stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            default_to_ps_module=ps_module,
+            impact=Impact.CRITICAL,
+        )
+        flaw = FlawFactory(impact=Impact.CRITICAL, major_incident_state=state)
+        affect = AffectFactory(
+            flaw=flaw,
+            impact=Impact.MODERATE,
+            ps_update_stream=stream.name,
+            affectedness=Affect.AffectAffectedness.NEW,
+            resolution=Affect.AffectResolution.NOVALUE,
+        )
+
+        offer = ProductDefinitionRules().file_tracker_offer(affect, flaw.impact, stream)
+        assert offer is not None
+        assert offer["ps_update_stream"] == stream.name
+        # the major incident handler pre-selects the stream for filing
+        assert offer["selected"] is True
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            Flaw.FlawMajorIncident.MINOR_INCIDENT_APPROVED,
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_REQUESTED,
+            Flaw.FlawMajorIncident.EXPLOITS_KEV_REJECTED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_REQUESTED,
+            Flaw.FlawMajorIncident.MAJOR_INCIDENT_REJECTED,
+        ],
+    )
+    def test_no_offer_below_stream_impact_for_non_approved(self, state):
+        """Non-approved KEV/MI states do not bypass the stream impact threshold."""
+        ps_module = PsModuleFactory()
+        stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            default_to_ps_module=ps_module,
+            impact=Impact.CRITICAL,
+        )
+        flaw = FlawFactory(impact=Impact.CRITICAL, major_incident_state=state)
+        affect = AffectFactory(
+            flaw=flaw,
+            impact=Impact.MODERATE,
+            ps_update_stream=stream.name,
+            affectedness=Affect.AffectAffectedness.NEW,
+            resolution=Affect.AffectResolution.NOVALUE,
+        )
+
+        offer = ProductDefinitionRules().file_tracker_offer(affect, flaw.impact, stream)
+        assert offer is None
+
+    def test_no_offer_below_stream_impact_for_high_cvss(self):
+        """A high CVSS score alone does not bypass the stream impact threshold."""
+        ps_module = PsModuleFactory()
+        stream = PsUpdateStreamFactory(
+            ps_module=ps_module,
+            active_to_ps_module=ps_module,
+            default_to_ps_module=ps_module,
+            impact=Impact.CRITICAL,
+        )
+        flaw = FlawFactory(
+            impact=Impact.MODERATE,
+            major_incident_state=Flaw.FlawMajorIncident.NOVALUE,
+        )
+        FlawCVSSFactory(
+            flaw=flaw,
+            issuer=FlawCVSS.CVSSIssuer.REDHAT,
+            version=FlawCVSS.CVSSVersion.VERSION3,
+            vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",  # score 7.5
+        )
+        affect = AffectFactory(
+            flaw=flaw,
+            impact=Impact.MODERATE,
+            ps_update_stream=stream.name,
+            affectedness=Affect.AffectAffectedness.NEW,
+            resolution=Affect.AffectResolution.NOVALUE,
+        )
+
+        offer = ProductDefinitionRules().file_tracker_offer(affect, flaw.impact, stream)
+        assert offer is None
 
 
 class TestDefaultHandler:

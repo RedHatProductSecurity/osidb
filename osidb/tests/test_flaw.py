@@ -3040,6 +3040,28 @@ class TestHasHighCvssScore:
         assert flaw.has_high_cvss_score is True
 
 
+class TestIsKevOrMajorIncident:
+    @pytest.mark.parametrize(
+        "state,is_kev_or_major_incident",
+        [
+            (Flaw.FlawMajorIncident.EXPLOITS_KEV_APPROVED, True),
+            (Flaw.FlawMajorIncident.MAJOR_INCIDENT_APPROVED, True),
+            (Flaw.FlawMajorIncident.EXPLOITS_KEV_REQUESTED, False),
+            (Flaw.FlawMajorIncident.EXPLOITS_KEV_REJECTED, False),
+            (Flaw.FlawMajorIncident.MAJOR_INCIDENT_REQUESTED, False),
+            (Flaw.FlawMajorIncident.MAJOR_INCIDENT_REJECTED, False),
+            (Flaw.FlawMajorIncident.MINOR_INCIDENT_REQUESTED, False),
+            (Flaw.FlawMajorIncident.MINOR_INCIDENT_REJECTED, False),
+            (Flaw.FlawMajorIncident.MINOR_INCIDENT_APPROVED, False),
+            (Flaw.FlawMajorIncident.NOVALUE, False),
+        ],
+    )
+    def test_is_kev_or_major_incident(self, state, is_kev_or_major_incident):
+        """Only the approved KEV and MI states qualify."""
+        flaw = FlawFactory(major_incident_state=state)
+        assert flaw.is_kev_or_major_incident is is_kev_or_major_incident
+
+
 class TestHasAffectsResolved:
     def test_new_novalue_is_unresolved(self):
         flaw = FlawFactory()
